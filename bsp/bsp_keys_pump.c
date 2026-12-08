@@ -11,8 +11,11 @@ DBC_MODULE_NAME("bsp_keys_pump")
 
 //============================================================================
 enum KeysPump_Signals {
-    KEYS_MODIFIER_SIG,
-    KEYS_NOT_MODIFIER_SIG
+    KEYS_MODIFIER_DOWN_SIG,
+    KEYS_MODIFIER_UP_SIG,
+
+    KEYS_NOT_MODIFIER_DOWN_SIG,
+    KEYS_NOT_MODIFIER_UP_SIG,
 
     KEYSPUMP_MAX_SIGNALS
 };
@@ -20,7 +23,6 @@ enum KeysPump_Signals {
 typedef struct {
     uint8_t sig;
     uint8_t code;
-    uint8_t mods;
 } KeysPump_KeyEvt;
 
 //============================================================================
@@ -78,13 +80,54 @@ void KeysPump_ctor(KeysPump * const me) {
 }
 
 // pump thread ===============================================================
-static LRESULT CALLBACK keyboard_hook_(int nCode, WPARAM wParam, LPARAM lParam) {
-
-    if (KeysPump_inst_.isOnSpy) {
+static LRESULT CALLBACK WindowHook_keyboard_(int nCode,
+                                             WPARAM wParam, LPARAM lParam)
+{
+    if (nCode < 0) {
         return CallNextHookEx(NULL, nCode, wParam, lParam);
-    } else {
-        return 1;
     }
+
+    KBDLLHOOKSTRUCT const * const kb = (KBDLLHOOKSTRUCT const *)lParam;
+    // not from keyboard
+    if ((kb->flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0U) {
+        return CallNextHookEx(NULL, nCode, wParam, lParam);
+    }
+
+    // evt ctor
+    KeysPump_KeyEvt keyEvt;
+    BSP_Key key;
+    bool isPressed;
+
+    switch (wParam) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            isPressed = true;
+            break;
+
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            isPressed = false;
+            break;
+
+        default:
+            return CallNextHookEx(NULL, nCode, wParam, lParam);
+    }
+
+    key = BSP_keyFromNative(kb->vkCode);
+    if (key == BSP_KEY_NONE) {
+        return CallNextHookEx(NULL, nCode, wParam, lParam);
+    }
+
+    keyEvt.sig = BSP_keyIsModifier(key)
+               ? (isPressed ? KEYS_MODIFIER_DOWN_SIG : KEYS_MODIFIER_UP_SIG)
+               : (isPressed ? KEYS_NOT_MODIFIER_DOWN_SIG : KEYS_NOT_MODIFIER_UP_SIG);
+    keyEvt.code = (uint8_t)key;
+
+    (*KeysPump_inst_.dispatch)(&KeysPump_inst_, &keyEvt);
+
+    return KeysPump_inst_.isOnSpy
+           ? CallNextHookEx(NULL, nCode, wParam, lParam)
+           : 1;
 }
 
 //............................................................................
@@ -93,11 +136,11 @@ static DWORD WINAPI pump_thread_(void *arg) {
 
     KeysPump * const pKeysPump = (KeysPump * const)arg;
 
-    KeysPump_ctor(&pKeysPump);
+    KeysPump_ctor(pKeysPump);
 
     (*pKeysPump->init)(&pKeysPump->hsm_, (void *)0);
 
-    DBC_ASSERT(700, SetWindowsHookExW(WH_KEYBOARD_LL, &keyboard_hook_,
+    DBC_ASSERT(700, SetWindowsHookExW(WH_KEYBOARD_LL, &WindowHook_keyboard_,
                                       GetModuleHandleW(NULL), 0U) != NULL);
 
     while (GetMessageW(&msg, NULL, 0U, 0U) > 0) {
@@ -112,7 +155,7 @@ void KeysPump_start(void) {
     HANDLE thread;
 
     thread = CreateThread(NULL, 0, &pump_thread_,
-                          (void)&KeysPump_inst_, 0, NULL);
+                          &KeysPump_inst_, 0, NULL);
     DBC_ASSERT(710, thread != NULL);
 
     DBC_ALLEGE(720, CloseHandle(thread) != 0);
