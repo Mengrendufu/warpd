@@ -51,14 +51,6 @@ void BSP_ledOff(void) {
 }
 
 //============================================================================
-void SST_Kernel_init(void) {
-}
-
-void SST_Kernel_start(void) {
-    SST_portKernelStart_(); // release the AO threads of the Win32 port
-}
-
-//============================================================================
 // Periodic tick source.
 //
 // SST_TimeEvt_tick() must be driven at a steady rate. Driving it from
@@ -99,12 +91,25 @@ static DWORD WINAPI tick_thread(void *arg) {
     return 0U;
 }
 
-void SST_Kernel_onStart(void) {
+static void BSP_startTick(void) {
     // The tick thread runs until the process exits; it is not joined.
     HANDLE const thread = CreateThread(NULL, 0, &tick_thread, NULL, 0, NULL);
     DBC_ASSERT(700, thread != NULL);
 
     DBC_ALLEGE(701, CloseHandle(thread) != 0);
+}
+
+//============================================================================
+void SST_Kernel_onStart(void) {
+    BSP_startTick();
+    KeysPump_start();
+}
+
+void SST_Kernel_init(void) {
+}
+
+void SST_Kernel_start(void) {
+    SST_portKernelStart_(); // release the AO threads of the Win32 port
 }
 
 void SST_Kernel_onIdle(void) {
