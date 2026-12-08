@@ -69,9 +69,10 @@ target_link_libraries(sm_sst PUBLIC sst_config)
 add_library(bsp OBJECT
 	${WARPD_ROOT}/bsp/bsp.c
 	${WARPD_ROOT}/bsp/bsp_keys_win32.c
+	${WARPD_ROOT}/bsp/bsp_keys_pump.c
 )
 target_include_directories(bsp PUBLIC ${WARPD_ROOT}/bsp)
-target_link_libraries(bsp PUBLIC sm_sst sm_hsm)
+target_link_libraries(bsp PUBLIC sm_sst sm_hsm port_headers)
 
 # --- application ----------------------------------------------------------
 

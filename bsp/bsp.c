@@ -1,6 +1,8 @@
 
 //============================================================================
 #include <stdio.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 #include <windows.h> // CreateWaitableTimerExW, CreateThread
@@ -9,6 +11,8 @@
 #include "dbc_assert.h"
 #include "sm_assert.h"
 #include "bsp.h"
+#include "sm_hsm.h"
+#include "bsp_keys_pump.h"
 
 DBC_MODULE_NAME("bsp") // for DBC assertions in this module
 

@@ -1,4 +1,8 @@
 //============================================================================
+#include <stdio.h>
+#include <stdbool.h>
+#include <stdint.h>
+
 #include <windows.h>
 
 #include "sm_port.h"
@@ -24,6 +28,13 @@ typedef struct {
     uint8_t sig;
     uint8_t code;
 } KeysPump_KeyEvt;
+
+static char const * const KeysPump_sigName_[KEYSPUMP_MAX_SIGNALS] = {
+    "MOD_DOWN",
+    "MOD_UP",
+    "KEY_DOWN",
+    "KEY_UP"
+};
 
 //============================================================================
 // TOP-INIT
@@ -121,7 +132,7 @@ static LRESULT CALLBACK WindowHook_keyboard_(int nCode,
 
     (*KeysPump_inst_.dispatch)(&KeysPump_inst_, &keyEvt);
 
-    return KeysPump_inst_.isOnSpy
+    return KeyPump_checkIsOnSpy(&KeysPump_inst_)
            ? CallNextHookEx(NULL, nCode, wParam, lParam)
            : 1;
 }
@@ -171,6 +182,10 @@ static SM_StatePtr KeysPump_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT {
 // spy
 static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     (void)me;
+
+    (void)printf("keyevt %s code=%u\n",
+                 KeysPump_sigName_[e->sig], (unsigned int)e->code);
+
     switch (e->sig) {
         case KEYS_MODIFIER_DOWN_SIG: {
             return _SM_HANDLED();

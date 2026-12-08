@@ -157,6 +157,4 @@ BSP_Key BSP_keyFromNative(unsigned int nativeKey);
 
 bool BSP_keyIsModifier(BSP_Key key);
 
-bool BSP_keyIsRepeatable(BSP_Key key);
-
 #endif // BSP_KEYS_H_

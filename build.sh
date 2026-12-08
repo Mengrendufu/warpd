@@ -18,8 +18,8 @@
 # Source and build trees are kept apart so that re-mirroring the sources does
 # not throw away the CMake/Ninja build tree:
 #
-#   %TEMP%\sst_build\src\    mirrored sources (overwritten in place, mtimes kept)
-#   %TEMP%\sst_build\out\    CMake build tree (incremental)
+#   %TEMP%\warpd_build\src\    mirrored sources (cleared and re-extracted, mtimes kept)
+#   %TEMP%\warpd_build\out\    CMake build tree (incremental)
 
 set -euo pipefail
 
@@ -55,7 +55,7 @@ case "$TEMP_WSL" in
 	*) echo "build.sh: %TEMP% is not on a mounted Windows drive: '$TEMP_WSL'" >&2; exit 1 ;;
 esac
 
-ROOT_WSL="$TEMP_WSL/sst_build"
+ROOT_WSL="$TEMP_WSL/warpd_build"
 SRC_WSL="$ROOT_WSL/src"
 OUT_WSL="$ROOT_WSL/out"
 
@@ -69,9 +69,11 @@ for p in "$ROOT_WSL" "$SRC_WSL" "$OUT_WSL"; do
 done
 mkdir -p "$SRC_WSL"
 
-echo "build.sh: mirroring sources to $TEMP_WIN\\sst_build\\src"
-# Overwrite in place rather than deleting the tree: tar restores mtimes, so
-# unchanged files stay unchanged for Ninja and the build stays incremental.
+echo "build.sh: mirroring sources to $TEMP_WIN\\warpd_build\\src"
+# Clear the mirror first: overwriting in place leaves behind sources that were
+# renamed or deleted in the repo. tar restores mtimes, so unchanged files keep
+# their timestamps and Ninja still builds incrementally.
+find "$SRC_WSL" -mindepth 1 -delete
 (cd "$REPO_DIR" && tar -cf - --exclude=.git --exclude='*.o' .) | (cd "$SRC_WSL" && tar -xf -)
 
 # %TEMP% is expanded by cmd itself on purpose: passing a literal "C:\\..."
@@ -81,7 +83,7 @@ echo "build.sh: mirroring sources to $TEMP_WIN\\sst_build\\src"
 echo "build.sh: configuring (Ninja) and building"
 CMAKE_OPTS="-S . -B ../out -G Ninja -DCMAKE_BUILD_TYPE=Debug"
 CMAKE_OPTS="$CMAKE_OPTS -DCMAKE_C_COMPILER=$GCC_WIN -DCMAKE_MAKE_PROGRAM=$NINJA_BIN_WIN"
-(cd /mnt/c && "$CMD_EXE" /c "cd /d %TEMP%\\sst_build\\src && \
+(cd /mnt/c && "$CMD_EXE" /c "cd /d %TEMP%\\warpd_build\\src && \
 	$CMAKE_BIN_WIN $CMAKE_OPTS && $CMAKE_BIN_WIN --build ../out")
 
 if [ -f "$OUT_WSL/warpd.exe" ]; then
