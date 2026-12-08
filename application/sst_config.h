@@ -8,7 +8,7 @@
 #endif
 
 #ifndef SST_EVT_POOL_NUM
-#define SST_EVT_POOL_NUM 0U
+#define SST_EVT_POOL_NUM 3U
 #endif
 
 #ifndef SST_MPOOL_CTR_SIZE
@@ -16,7 +16,7 @@
 #endif
 
 #ifndef SST_EQUEUE_CTR_SIZE
-#define SST_EQUEUE_CTR_SIZE 1U
+#define SST_EQUEUE_CTR_SIZE 2U
 #endif
 
 #ifndef SST_TIMEEVT_CTR_SIZE

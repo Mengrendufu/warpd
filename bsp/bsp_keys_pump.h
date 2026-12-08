@@ -4,11 +4,15 @@
 
 //============================================================================
 typedef bool (*KeysPump_Sink_ModeKeyIdentify)(uint8_t * const keysBuff);
+typedef void (*KeysPump_Sink_PostControlCommand)(uint8_t active_quit);
+typedef void (*KeysPump_Sink_PostKeyCode)(uint8_t vk, uint8_t state);
 
 typedef struct {
-    KeysPump_Sink_ModeKeyIdentify isEnterSpyKey;
-    KeysPump_Sink_ModeKeyIdentify isQuitSpyKey;
-} KeysPump_Vtbl_ModeKeys;
+    KeysPump_Sink_ModeKeyIdentify isEnterProxy;
+    KeysPump_Sink_ModeKeyIdentify isQuitProxy;
+    KeysPump_Sink_PostControlCommand tellControlBrokerCmd;
+    KeysPump_Sink_PostKeyCode tellControlBrokerKey;
+} KeysPump_Vtbl;
 
 //............................................................................
 #define BSP_KEYSPUMP_MAX_CACHE_KEYS 8
@@ -25,11 +29,11 @@ typedef struct {
 
     bool isOnSpy;
     KeysPump_KeysCache keysCache;
-    KeysPump_Vtbl_ModeKeys modeKeys;
+    KeysPump_Vtbl vtbl;
 } KeysPump;
 
 //============================================================================
-void KeysPump_mountModeKeys(KeysPump_Vtbl_ModeKeys *modeKeys);
+void KeysPump_mountVtbl(KeysPump_Vtbl * const vtbl);
 
 void KeysPump_start(void);
 

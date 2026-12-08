@@ -2,6 +2,7 @@
 #include "sst.h"
 #include "bsp.h"
 #include "blinky.h"
+#include "control_broker.h"
 
 //============================================================================
 int main(void) {
@@ -9,8 +10,18 @@ int main(void) {
     SST_Kernel_init();
     BSP_init();
 
+    // small: sized for the largest small event the broker routes
+    // (SM_Link_Evt), so application events fit the same pool.
+    static SST_MPOOL_EL(ControlBrokerEvt) smallSto[512];
+    SST_EvtPool_init(smallSto, sizeof(smallSto), sizeof(smallSto[0]));
+    // medium
+    // large
+
     Blinky_ctor();
     Blinky_start();
+
+    ControlBroker_ctor();
+    ControlBroker_start();
 
     return SST_Kernel_run(); // never returns
 }

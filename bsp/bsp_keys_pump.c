@@ -17,9 +17,13 @@ DBC_MODULE_NAME("bsp_keys_pump")
 enum KeysPump_Signals {
     KEYS_MODIFIER_DOWN_SIG,
     KEYS_MODIFIER_UP_SIG,
+    KEYS_MODIFIER_ALT_DOWN_SIG,
+    KEYS_MODIFIER_ALT_UP_SIG,
 
     KEYS_NOT_MODIFIER_DOWN_SIG,
     KEYS_NOT_MODIFIER_UP_SIG,
+    KEYS_NOT_MODIFIER_ALT_DOWN_SIG,
+    KEYS_NOT_MODIFIER_ALT_UP_SIG,
 
     KEYSPUMP_MAX_SIGNALS
 };
@@ -32,8 +36,12 @@ typedef struct {
 static char const * const KeysPump_sigName_[KEYSPUMP_MAX_SIGNALS] = {
     "MOD_DOWN",
     "MOD_UP",
+    "MOD_ALT_DOWN",
+    "MOD_ALT_UP",
     "KEY_DOWN",
-    "KEY_UP"
+    "KEY_UP",
+    "KEY_ALT_DOWN",
+    "KEY_ALT_UP"
 };
 
 //============================================================================
@@ -68,8 +76,9 @@ static bool KeyPump_checkIsOnSpy(KeysPump * const me) {
 // constructor ===============================================================
 static KeysPump KeysPump_inst_;
 
-void KeysPump_mountModeKeys(KeysPump_Vtbl_ModeKeys *modeKeys) {
-    KeysPump_inst_.modeKeys = *modeKeys;
+void KeysPump_mountVtbl(KeysPump_Vtbl * const vtbl) {
+    DBC_REQUIRE(100, vtbl != (KeysPump_Vtbl *)0);
+    KeysPump_inst_.vtbl = *vtbl;
 }
 
 static void KeysPump_init(KeysPump * const me, KeysPump_KeyEvt const * const ie) {
@@ -100,34 +109,56 @@ static LRESULT CALLBACK WindowHook_keyboard_(int nCode,
         return CallNextHookEx(NULL, nCode, wParam, lParam);
     }
 
-    // evt ctor
-    KeysPump_KeyEvt keyEvt;
-    BSP_Key key;
-    bool isPressed;
+    BSP_Key key = BSP_keyFromNative(kb->vkCode); // normalize
+    if (key == BSP_KEY_NONE) {
+        return CallNextHookEx(NULL, nCode, wParam, lParam);
+    }
 
+    bool hasAlt;
+    bool isPressed;
     switch (wParam) {
         case WM_KEYDOWN:
-        case WM_SYSKEYDOWN:
             isPressed = true;
+            hasAlt = false;
             break;
 
         case WM_KEYUP:
+            isPressed = false;
+            hasAlt = false;
+            break;
+
+        case WM_SYSKEYDOWN:
+            isPressed = true;
+            hasAlt = true;
+            break;
+
         case WM_SYSKEYUP:
             isPressed = false;
+            hasAlt = true;
             break;
 
         default:
             return CallNextHookEx(NULL, nCode, wParam, lParam);
     }
 
-    key = BSP_keyFromNative(kb->vkCode);
-    if (key == BSP_KEY_NONE) {
-        return CallNextHookEx(NULL, nCode, wParam, lParam);
-    }
+    bool isModifier = BSP_keyIsModifier(key);
 
-    keyEvt.sig = BSP_keyIsModifier(key)
-               ? (isPressed ? KEYS_MODIFIER_DOWN_SIG : KEYS_MODIFIER_UP_SIG)
-               : (isPressed ? KEYS_NOT_MODIFIER_DOWN_SIG : KEYS_NOT_MODIFIER_UP_SIG);
+    // evt ctor ...
+    KeysPump_KeyEvt keyEvt;
+
+    if (isModifier) {
+        if (hasAlt) {
+            keyEvt.sig = isPressed ? KEYS_MODIFIER_ALT_DOWN_SIG : KEYS_MODIFIER_ALT_UP_SIG;
+        } else {
+            keyEvt.sig = isPressed ? KEYS_MODIFIER_DOWN_SIG : KEYS_MODIFIER_UP_SIG;
+        }
+    } else {
+        if (hasAlt) {
+            keyEvt.sig = isPressed ? KEYS_NOT_MODIFIER_ALT_DOWN_SIG : KEYS_NOT_MODIFIER_ALT_UP_SIG;
+        } else {
+            keyEvt.sig = isPressed ? KEYS_NOT_MODIFIER_DOWN_SIG : KEYS_NOT_MODIFIER_UP_SIG;
+        }
+    }
     keyEvt.code = (uint8_t)key;
 
     (*KeysPump_inst_.dispatch)(&KeysPump_inst_, &keyEvt);
@@ -187,7 +218,8 @@ static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * cons
                  KeysPump_sigName_[e->sig], (unsigned int)e->code);
 
     switch (e->sig) {
-        case KEYS_MODIFIER_DOWN_SIG: {
+        case KEYS_MODIFIER_DOWN_SIG:
+        case KEYS_MODIFIER_ALT_DOWN_SIG: {
             return _SM_HANDLED();
         }
         default: {
@@ -200,7 +232,8 @@ static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * cons
 static SM_RetState KeysPump_preProxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     (void)me;
     switch (e->sig) {
-        case KEYS_MODIFIER_DOWN_SIG: {
+        case KEYS_MODIFIER_DOWN_SIG:
+        case KEYS_MODIFIER_ALT_DOWN_SIG: {
             return _SM_HANDLED();
         }
         default: {

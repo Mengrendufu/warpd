@@ -8,16 +8,16 @@
 BSP_Key BSP_keyFromNative(unsigned int nativeKey) {
     switch (nativeKey) {
     case VK_SHIFT:
-    case VK_LSHIFT:
-    case VK_RSHIFT:            return BSP_KEY_SHIFT;
+    case VK_LSHIFT:            return BSP_KEY_LSHIFT;
+    case VK_RSHIFT:            return BSP_KEY_RSHIFT;
     case VK_CONTROL:
-    case VK_LCONTROL:
-    case VK_RCONTROL:          return BSP_KEY_CONTROL;
+    case VK_LCONTROL:          return BSP_KEY_LCONTROL;
+    case VK_RCONTROL:          return BSP_KEY_RCONTROL;
     case VK_MENU:
-    case VK_LMENU:
-    case VK_RMENU:             return BSP_KEY_ALT;
-    case VK_LWIN:
-    case VK_RWIN:              return BSP_KEY_META;
+    case VK_LMENU:             return BSP_KEY_LALT;
+    case VK_RMENU:             return BSP_KEY_RALT;
+    case VK_LWIN:              return BSP_KEY_LMETA;
+    case VK_RWIN:              return BSP_KEY_RMETA;
 
     case VK_CAPITAL:           return BSP_KEY_CAPS_LOCK;
     case VK_NUMLOCK:           return BSP_KEY_NUM_LOCK;
@@ -163,10 +163,14 @@ BSP_Key BSP_keyFromNative(unsigned int nativeKey) {
 //============================================================================
 bool BSP_keyIsModifier(BSP_Key key) {
     switch (key) {
-    case BSP_KEY_SHIFT:
-    case BSP_KEY_CONTROL:
-    case BSP_KEY_ALT:
-    case BSP_KEY_META:
+    case BSP_KEY_LSHIFT:
+    case BSP_KEY_RSHIFT:
+    case BSP_KEY_LCONTROL:
+    case BSP_KEY_RCONTROL:
+    case BSP_KEY_LALT:
+    case BSP_KEY_RALT:
+    case BSP_KEY_LMETA:
+    case BSP_KEY_RMETA:
         return true;
 
     default:

@@ -6,10 +6,14 @@
 typedef enum {
     BSP_KEY_NONE = 0,
 
-    BSP_KEY_SHIFT,
-    BSP_KEY_CONTROL,
-    BSP_KEY_ALT,
-    BSP_KEY_META,
+    BSP_KEY_LSHIFT,
+    BSP_KEY_RSHIFT,
+    BSP_KEY_LCONTROL,
+    BSP_KEY_RCONTROL,
+    BSP_KEY_LALT,
+    BSP_KEY_RALT,
+    BSP_KEY_LMETA,
+    BSP_KEY_RMETA,
 
     BSP_KEY_CAPS_LOCK,
     BSP_KEY_NUM_LOCK,
@@ -151,10 +155,20 @@ typedef enum {
     BSP_KEY_COUNT
 } BSP_Key;
 
+//............................................................................
+enum BSP_KeyState {
+    BSP_KEY_STATE_UP,
+    BSP_KEY_STATE_DOWN,
+    BSP_KEY_STATE_ALT_UP,
+    BSP_KEY_STATE_ALT_DOWN,
+
+    BSP_KEY_MAX_STATE
+};
+
+//............................................................................
 BSP_Key BSP_keyFromNative(unsigned int nativeKey);
 
-//============================================================================
-
+//............................................................................
 bool BSP_keyIsModifier(BSP_Key key);
 
 #endif // BSP_KEYS_H_

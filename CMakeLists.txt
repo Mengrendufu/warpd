@@ -79,10 +79,12 @@ target_link_libraries(bsp PUBLIC sm_sst sm_hsm port_headers)
 add_executable(warpd
 	${WARPD_ROOT}/application/main.c
 	${WARPD_ROOT}/application/blinky/blinky.c
+	${WARPD_ROOT}/application/control_broker/control_broker.c
 )
 target_include_directories(warpd PRIVATE
 	${WARPD_ROOT}/application
 	${WARPD_ROOT}/application/blinky
+	${WARPD_ROOT}/application/control_broker
 )
 target_link_libraries(warpd PRIVATE sst_config port_headers bsp sm_sst sm_hsm)
 target_sources(warpd PRIVATE
