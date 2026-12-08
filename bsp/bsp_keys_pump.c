@@ -26,26 +26,27 @@ typedef struct {
 } KeysPump_KeyEvt;
 
 //============================================================================
+// TOP-INIT
 static SM_StatePtr KeysPump_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT;
 
-static void KeysPump_spy_entry_(SM_Hsm * const me) SM_HSM_RETT;
+// spy
 static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
 SM_HsmState SM_HSM_ROM KeysPump_spy = {
-    (SM_StatePtr)SM_HSM_TOP,
-    (SM_InitHandler)NULL,
-    (SM_ActionHandler)&KeysPump_spy_entry_,
-    (SM_ActionHandler)NULL,
-    (SM_StateHandler)&KeysPump_spy_
+    (SM_StatePtr)SM_HSM_TOP,              // super
+    (SM_InitHandler)NULL,    // init_
+    (SM_ActionHandler)NULL, // entry_
+    (SM_ActionHandler)NULL,  // exit_
+    (SM_StateHandler)&KeysPump_spy_         // handler
 };
 
-static void KeysPump_proxy_entry_(SM_Hsm * const me) SM_HSM_RETT;
-static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
-SM_HsmState SM_HSM_ROM KeysPump_proxy = {
-    (SM_StatePtr)SM_HSM_TOP,
-    (SM_InitHandler)NULL,
-    (SM_ActionHandler)&KeysPump_proxy_entry_,
-    (SM_ActionHandler)NULL,
-    (SM_StateHandler)&KeysPump_proxy_
+// preProxy
+static SM_RetState KeysPump_preProxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM KeysPump_preProxy = {
+    (SM_StatePtr)&KeysPump_spy,              // super
+    (SM_InitHandler)NULL,    // init_
+    (SM_ActionHandler)NULL, // entry_
+    (SM_ActionHandler)NULL,  // exit_
+    (SM_StateHandler)&KeysPump_preProxy_         // handler
 };
 
 // helpers ===================================================================
@@ -72,11 +73,6 @@ static void KeysPump_dispatch(KeysPump * const me, KeysPump_KeyEvt const * const
 void KeysPump_ctor(KeysPump * const me) {
     me->init = (VC_Handler)&KeysPump_init;
     me->dispatch = (VC_Handler)&KeysPump_dispatch;
-
-    me->isOnSpy = true;
-
-    me->keysCache.curCursor = 0U;
-    (void)memset(&me->keysCache, 0, sizeof(me->keysCache));
 }
 
 // pump thread ===============================================================
@@ -154,39 +150,46 @@ static DWORD WINAPI pump_thread_(void *arg) {
 void KeysPump_start(void) {
     HANDLE thread;
 
-    thread = CreateThread(NULL, 0, &pump_thread_,
-                          &KeysPump_inst_, 0, NULL);
+    thread = CreateThread(NULL, 0, &pump_thread_, &KeysPump_inst_, 0, NULL);
     DBC_ASSERT(710, thread != NULL);
 
     DBC_ALLEGE(720, CloseHandle(thread) != 0);
 }
 
 // HSM implementation ========================================================
+// TOP-INIT
 static SM_StatePtr KeysPump_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+
+    ao->isOnSpy = true;
+    ao->keysCache.curCursor = 0U;
+    (void)memset(&ao->keysCache, 0, sizeof(ao->keysCache));
+
     return _SM_INIT(&KeysPump_spy);
 }
 
-static void KeysPump_spy_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    KeysPump * const pump = container_of(me, KeysPump, hsm_);
-    pump->isOnSpy = true;
-}
-
-static SM_RetState KeysPump_spy_(SM_Hsm * const me,
-                                 KeysPump_KeyEvt const * const e) SM_HSM_RETT {
+// spy
+static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     (void)me;
-    (void)e;
-    return _SM_SUPER();
+    switch (e->sig) {
+        case KEYS_MODIFIER_DOWN_SIG: {
+            return _SM_HANDLED();
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
 }
 
-static void KeysPump_proxy_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    KeysPump * const pump = container_of(me, KeysPump, hsm_);
-    pump->isOnSpy = false;
-}
-
-static SM_RetState KeysPump_proxy_(SM_Hsm * const me,
-                                   KeysPump_KeyEvt const * const e) SM_HSM_RETT {
+// preProxy
+static SM_RetState KeysPump_preProxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     (void)me;
-    (void)e;
-    return _SM_SUPER();
+    switch (e->sig) {
+        case KEYS_MODIFIER_DOWN_SIG: {
+            return _SM_HANDLED();
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
 }
