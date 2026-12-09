@@ -20,6 +20,12 @@ typedef struct {
     uint8_t keysBuff[BSP_KEYSPUMP_MAX_CACHE_KEYS];
     uint8_t curCursor;
 } KeysPump_KeysCache;
+int16_t KeysPump_KeysCache_find(KeysPump_KeysCache const * const me,
+                                uint8_t targetVk);
+bool KeysPump_KeysCache_tryRelease(KeysPump_KeysCache * const me,
+                                   uint8_t targetVk);
+void KeysPump_KeysCache_append(KeysPump_KeysCache * const me,
+                               uint8_t targetVk);
 
 //............................................................................
 typedef struct {
@@ -36,5 +42,7 @@ typedef struct {
 void KeysPump_mountVtbl(KeysPump_Vtbl * const vtbl);
 
 void KeysPump_start(void);
+
+
 
 #endif // BSP_KEYSPUMP_H_

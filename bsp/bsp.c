@@ -45,13 +45,13 @@ void BSP_init(void) {
 }
 
 void BSP_ledOn(void) {
-    (void)printf("blinky: LED on\n");
-    (void)fflush(stdout);
+    // (void)printf("blinky: LED on\n");
+    // (void)fflush(stdout);
 }
 
 void BSP_ledOff(void) {
-    (void)printf("blinky: LED off\n");
-    (void)fflush(stdout);
+    // (void)printf("blinky: LED off\n");
+    // (void)fflush(stdout);
 }
 
 //============================================================================
