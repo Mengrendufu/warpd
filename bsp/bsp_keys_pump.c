@@ -38,28 +38,107 @@ typedef struct {
 static SM_StatePtr KeysPump_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT;
 
 // spy
+static void KeysPump_spy_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void KeysPump_spy_exit_(SM_Hsm * const me) SM_HSM_RETT;
 static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
 SM_HsmState SM_HSM_ROM KeysPump_spy = {
     (SM_StatePtr)SM_HSM_TOP,              // super
     (SM_InitHandler)NULL,    // init_
-    (SM_ActionHandler)NULL, // entry_
-    (SM_ActionHandler)NULL,  // exit_
+    (SM_ActionHandler)&KeysPump_spy_entry_, // entry_
+    (SM_ActionHandler)&KeysPump_spy_exit_, // exit_
     (SM_StateHandler)&KeysPump_spy_         // handler
 };
 
-// preProxy
+// preCatch..
+static void KeysPump_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void KeysPump_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT;
+static SM_RetState KeysPump_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM KeysPump_preCatch = {
+    (SM_StatePtr)&KeysPump_spy,              // super
+    (SM_InitHandler)NULL,    // init_
+    (SM_ActionHandler)&KeysPump_preCatch_entry_, // entry_
+    (SM_ActionHandler)&KeysPump_preCatch_exit_, // exit_
+    (SM_StateHandler)&KeysPump_preCatch_         // handler
+};
+
+// waitClean..
+static void KeysPump_waitClean_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void KeysPump_waitClean_exit_(SM_Hsm * const me) SM_HSM_RETT;
+static SM_RetState KeysPump_waitClean_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM KeysPump_waitClean = {
+    (SM_StatePtr)&KeysPump_spy,              // super
+    (SM_InitHandler)NULL,    // init_
+    (SM_ActionHandler)&KeysPump_waitClean_entry_, // entry_
+    (SM_ActionHandler)&KeysPump_waitClean_exit_, // exit_
+    (SM_StateHandler)&KeysPump_waitClean_         // handler
+};
+
+// preProxy..
+static void KeysPump_preProxy_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void KeysPump_preProxy_exit_(SM_Hsm * const me) SM_HSM_RETT;
 static SM_RetState KeysPump_preProxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
 SM_HsmState SM_HSM_ROM KeysPump_preProxy = {
     (SM_StatePtr)&KeysPump_spy,              // super
     (SM_InitHandler)NULL,    // init_
-    (SM_ActionHandler)NULL, // entry_
-    (SM_ActionHandler)NULL,  // exit_
+    (SM_ActionHandler)&KeysPump_preProxy_entry_, // entry_
+    (SM_ActionHandler)&KeysPump_preProxy_exit_, // exit_
     (SM_StateHandler)&KeysPump_preProxy_         // handler
+};
+
+// proxy
+static void KeysPump_proxy_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void KeysPump_proxy_exit_(SM_Hsm * const me) SM_HSM_RETT;
+static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM KeysPump_proxy = {
+    (SM_StatePtr)SM_HSM_TOP,              // super
+    (SM_InitHandler)NULL,    // init_
+    (SM_ActionHandler)&KeysPump_proxy_entry_, // entry_
+    (SM_ActionHandler)&KeysPump_proxy_exit_, // exit_
+    (SM_StateHandler)&KeysPump_proxy_         // handler
 };
 
 // helpers ===================================================================
 static bool KeyPump_checkIsOnSpy(KeysPump * const me) {
     return (me->isOnSpy == true);
+}
+
+static void KeysPump_traceKeysBuf(uint8_t * const keyBuf) {
+    for (uint8_t i = 0; i < BSP_KEYSPUMP_MAX_CACHE_KEYS; ++i) {
+        printf("Idx [%d] == keyCode [%d]\n", i, keyBuf[i]);
+    }
+}
+
+// To avoid this situation: the system press somekeys, and warpd receive it,
+// but somehow when the system release the keys while warpd is unware of.
+static void KeysPump_pruneStale(KeysPump_KeysCache * const localCache) {
+    uint8_t sysKeyboardSnap[BSP_KEY_COUNT];
+    uint8_t cleanKeys[BSP_KEYSPUMP_MAX_CACHE_KEYS];
+    uint8_t cleanCtr = 0;
+
+    (void)memset(sysKeyboardSnap, 0, sizeof(sysKeyboardSnap));
+    (void)memset(cleanKeys, 0, sizeof(cleanKeys));
+
+    for (uint16_t vk = 1U; vk < 256U; ++vk) {
+        if ((GetAsyncKeyState((int)vk) & 0x8000) == 0) { // not press
+            continue;
+        }
+        BSP_Key const key = BSP_keyFromNative(vk);
+        if (key != BSP_KEY_NONE) {
+            sysKeyboardSnap[key] = 1U;
+        }
+    }
+
+    for (uint8_t i = 0U; i < localCache->curCursor; ++i) {
+        if (sysKeyboardSnap[ localCache->keysBuff[i] ] == 0) {
+            // pressed in local, but sys snap is released, remember it
+            cleanKeys[cleanCtr++] = localCache->keysBuff[i];
+        }
+    }
+
+    while (cleanCtr > 0) {
+        KeysPump_KeysCache_tryRelease(localCache, cleanKeys[cleanCtr - 1]);
+        --cleanCtr;
+    }
 }
 
 // IPub ======================================================================
@@ -98,19 +177,22 @@ bool KeysPump_KeysCache_tryRelease(KeysPump_KeysCache * const me,
     return true;
 }
 
-void KeysPump_KeysCache_append(KeysPump_KeysCache * const me,
+bool KeysPump_KeysCache_append(KeysPump_KeysCache * const me,
                                uint8_t targetVk)
 {
     DBC_REQUIRE(160, me != (KeysPump_KeysCache *)0);
 
     if (KeysPump_KeysCache_find(me, targetVk) >= 0) {
-        return;
+        return false;
     }
 
     if (me->curCursor < BSP_KEYSPUMP_MAX_CACHE_KEYS) {
         me->keysBuff[me->curCursor] = targetVk;
         ++me->curCursor;
+        return true;
     }
+
+    return false;
 }
 
 // constructor ===============================================================
@@ -127,20 +209,20 @@ static void KeysPump_init(KeysPump * const me, KeysPump_KeyEvt const * const ie)
 }
 
 static void KeysPump_dispatch(KeysPump * const me, KeysPump_KeyEvt const * const e) {
-    // TRACE-DBG -------------------------------------------------------------
-    static char const * const KeysPump_sigName_[KEYSPUMP_MAX_SIGNALS] = {
-        "KEYS_MODIFIER_DOWN_SIG",
-        "KEYS_MODIFIER_UP_SIG",
-        "KEYS_MODIFIER_ALT_DOWN_SIG",
-        "KEYS_MODIFIER_ALT_UP_SIG",
-        "KEYS_NOT_MODIFIER_DOWN_SIG",
-        "KEYS_NOT_MODIFIER_UP_SIG",
-        "KEYS_NOT_MODIFIER_ALT_DOWN_SIG",
-        "KEYS_NOT_MODIFIER_ALT_UP_SIG"
-    };
-
-    (void)printf("keyevt %s code=%u\n",
-                 KeysPump_sigName_[e->sig], (unsigned int)e->code);
+    // // TRACE-DBG -------------------------------------------------------------
+    // static char const * const KeysPump_sigName_[KEYSPUMP_MAX_SIGNALS] = {
+    //     "KEYS_MODIFIER_DOWN_SIG",
+    //     "KEYS_MODIFIER_UP_SIG",
+    //     "KEYS_MODIFIER_ALT_DOWN_SIG",
+    //     "KEYS_MODIFIER_ALT_UP_SIG",
+    //     "KEYS_NOT_MODIFIER_DOWN_SIG",
+    //     "KEYS_NOT_MODIFIER_UP_SIG",
+    //     "KEYS_NOT_MODIFIER_ALT_DOWN_SIG",
+    //     "KEYS_NOT_MODIFIER_ALT_UP_SIG"
+    // };
+    //
+    // (void)printf("keyevt %s code=%u\n",
+    //              KeysPump_sigName_[e->sig], (unsigned int)e->code);
 
     SM_Hsm_dispatch_(&me->hsm_, e);
 }
@@ -152,7 +234,7 @@ static void KeysPump_preFillSnap(KeysPump * const me) {
         }
         BSP_Key const key = BSP_keyFromNative(vk);
         if (key != BSP_KEY_NONE) {
-            KeysPump_KeysCache_append(&me->keysCache, (uint8_t)key);
+            (void)KeysPump_KeysCache_append(&me->keysCache, (uint8_t)key);
         }
     }
 }
@@ -280,22 +362,51 @@ static SM_StatePtr KeysPump_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT {
 }
 
 // spy
+static void KeysPump_spy_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("ENTRY::spy\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static void KeysPump_spy_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("EXIT::spy\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
 static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
     switch (e->sig) {
-        case KEYS_MODIFIER_DOWN_SIG: {
-            if (ao->keysCache.curCursor == 0) {
-                // first key sample
-                if (BSP_keyFromNative(e->code) == BSP_KEY_LCONTROL) {
-                    // left control
-                }
-            }
+        case KEYS_MODIFIER_ALT_DOWN_SIG:
+        case KEYS_NOT_MODIFIER_DOWN_SIG:
+        case KEYS_NOT_MODIFIER_ALT_DOWN_SIG: {
+            uint8_t vk = e->code;
+            (void)KeysPump_KeysCache_append(&ao->keysCache, vk);
             return _SM_HANDLED();
         }
+        case KEYS_MODIFIER_DOWN_SIG: {
+            uint8_t vk = e->code;
+
+            // avoid ghost release residue
+            if (vk == BSP_KEY_LCONTROL && ao->keysCache.curCursor != 0) {
+                KeysPump_pruneStale(&ao->keysCache);
+            }
+
+            (void)KeysPump_KeysCache_append(&ao->keysCache, vk);
+            if ( // bIsFirstLCtrl
+                e->code == BSP_KEY_LCONTROL &&
+                ao->keysCache.curCursor == 1
+            ) {
+                return _SM_TRAN(&KeysPump_preCatch);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+
         case KEYS_NOT_MODIFIER_ALT_UP_SIG:
         case KEYS_NOT_MODIFIER_UP_SIG:
         case KEYS_MODIFIER_ALT_UP_SIG:
         case KEYS_MODIFIER_UP_SIG: {
+            uint8_t vk = e->code;
+            KeysPump_KeysCache_tryRelease(&ao->keysCache, vk);
             return _SM_HANDLED();
         }
         default: {
@@ -304,14 +415,160 @@ static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * cons
     }
 }
 
-// preProxy
-static SM_RetState KeysPump_preProxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
-    (void)me;
+// preCatch..
+static void KeysPump_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("ENTRY::preCatch\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static void KeysPump_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("EXIT::preCatch\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static SM_RetState KeysPump_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
     switch (e->sig) {
+        case KEYS_NOT_MODIFIER_DOWN_SIG: {
+            uint8_t vk = e->code;
+            (void)KeysPump_KeysCache_append(&ao->keysCache, vk);
+            // match enter keys array
+            if ((*ao->vtbl.isEnterProxy)(ao->keysCache.keysBuff)) {
+                return _SM_TRAN(&KeysPump_preProxy);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
         case KEYS_MODIFIER_DOWN_SIG:
-        case KEYS_MODIFIER_ALT_DOWN_SIG: {
+        case KEYS_MODIFIER_ALT_DOWN_SIG:
+        case KEYS_NOT_MODIFIER_ALT_DOWN_SIG: {
+            uint8_t vk = e->code;
+            if (KeysPump_KeysCache_append(&ao->keysCache, vk)) {
+                return _SM_TRAN(&KeysPump_waitClean);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        case KEYS_NOT_MODIFIER_ALT_UP_SIG:
+        case KEYS_NOT_MODIFIER_UP_SIG:
+        case KEYS_MODIFIER_ALT_UP_SIG:
+        case KEYS_MODIFIER_UP_SIG: {
+            uint8_t vk = e->code;
+            KeysPump_KeysCache_tryRelease(&ao->keysCache, vk);
+            if (vk == BSP_KEY_LCONTROL) {
+                return _SM_TRAN(&KeysPump_spy);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+// waitClean..
+static void KeysPump_waitClean_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("ENTRY::waitClean\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static void KeysPump_waitClean_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("EXIT::waitClean\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static SM_RetState KeysPump_waitClean_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    switch (e->sig) {
+        case KEYS_NOT_MODIFIER_DOWN_SIG: {
+            uint8_t vk = e->code;
+            (void)KeysPump_KeysCache_append(&ao->keysCache, vk);
             return _SM_HANDLED();
         }
+        case KEYS_NOT_MODIFIER_ALT_UP_SIG:
+        case KEYS_NOT_MODIFIER_UP_SIG:
+        case KEYS_MODIFIER_ALT_UP_SIG:
+        case KEYS_MODIFIER_UP_SIG: {
+            uint8_t vk = e->code;
+            KeysPump_KeysCache_tryRelease(&ao->keysCache, vk);
+            if (
+                ao->keysCache.keysBuff[0] == BSP_KEY_LCONTROL &&
+                ao->keysCache.curCursor == 1
+            ) { // LCtrl only
+                return _SM_TRAN(&KeysPump_preCatch);
+            } else if (ao->keysCache.curCursor == 0) { // buf empty
+                return _SM_TRAN(&KeysPump_spy);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+// preProxy
+static void KeysPump_preProxy_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("ENTRY::preProxy\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static void KeysPump_preProxy_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("EXIT::preProxy\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static SM_RetState KeysPump_preProxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    switch (e->sig) {
+        case KEYS_MODIFIER_UP_SIG:
+        case KEYS_MODIFIER_ALT_UP_SIG:
+        case KEYS_NOT_MODIFIER_UP_SIG:
+        case KEYS_NOT_MODIFIER_ALT_UP_SIG: {
+            uint8_t vk = e->code;
+            KeysPump_KeysCache_tryRelease(&ao->keysCache, vk);
+            if (ao->keysCache.curCursor == 0) {
+                return _SM_TRAN(&KeysPump_proxy);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        case KEYS_NOT_MODIFIER_DOWN_SIG:
+        case KEYS_MODIFIER_DOWN_SIG:
+        case KEYS_NOT_MODIFIER_ALT_DOWN_SIG:
+        case KEYS_MODIFIER_ALT_DOWN_SIG: {
+            uint8_t const currCursor = ao->keysCache.curCursor;
+            uint8_t vk = e->code;
+            (void)KeysPump_KeysCache_append(&ao->keysCache, vk);
+            if (currCursor < ao->keysCache.curCursor) { // new
+                return _SM_TRAN(&KeysPump_waitClean);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+// proxy
+static void KeysPump_proxy_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("ENTRY::proxy\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static void KeysPump_proxy_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    printf("EXIT::proxy\n");
+    KeysPump_traceKeysBuf(ao->keysCache.keysBuff);
+}
+static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
+    (void)me;
+    // KeysPump * const ao = container_of(me, KeysPump, hsm_);
+    switch (e->sig) {
         default: {
             return _SM_SUPER();
         }

@@ -24,7 +24,7 @@ int16_t KeysPump_KeysCache_find(KeysPump_KeysCache const * const me,
                                 uint8_t targetVk);
 bool KeysPump_KeysCache_tryRelease(KeysPump_KeysCache * const me,
                                    uint8_t targetVk);
-void KeysPump_KeysCache_append(KeysPump_KeysCache * const me,
+bool KeysPump_KeysCache_append(KeysPump_KeysCache * const me,
                                uint8_t targetVk);
 
 //............................................................................
