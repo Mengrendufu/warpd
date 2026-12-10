@@ -107,8 +107,25 @@ static bool KeyPump_checkIsOnSpy(KeysPump * const me) {
     return (me->isOnSpy == true);
 }
 
+static void KeysPump_postKeysDown2ControlBroker(KeysPump * const me,
+    uint8_t keyCode,
+    KeysPump_KeysCache const * const keyBuff)
+{
+    (*me->vtbl.tellControlBrokerKey)(keyCode, 1,
+                                     keyBuff->curCursor,
+                                     keyBuff->keysBuff);
+}
+static void KeysPump_postKeysUp2ControlBroker(KeysPump * const me,
+    uint8_t keyCode,
+    KeysPump_KeysCache const * const keyBuff)
+{
+    (*me->vtbl.tellControlBrokerKey)(keyCode, 0,
+                                     keyBuff->curCursor,
+                                     keyBuff->keysBuff);
+}
+
 // static void KeysPump_traceKeysBuf(uint8_t * const keyBuf) {
-//     for (uint8_t i = 0; i < BSP_KEYSPUMP_MAX_CACHE_KEYS; ++i) {
+//     for (uint8_t i = 0; i < BSP_KEYS_MAX_CACHE_KEYS; ++i) {
 //         printf("Idx [%d] == keyCode [%d]\n", i, keyBuf[i]);
 //     }
 // }
@@ -117,7 +134,7 @@ static bool KeyPump_checkIsOnSpy(KeysPump * const me) {
 // but somehow when the system release the keys while warpd is unware of.
 static void KeysPump_pruneStale(KeysPump_KeysCache * const localCache) {
     uint8_t sysKeyboardSnap[BSP_KEY_COUNT];
-    uint8_t cleanKeys[BSP_KEYSPUMP_MAX_CACHE_KEYS];
+    uint8_t cleanKeys[BSP_KEYS_MAX_CACHE_KEYS];
     uint8_t cleanCtr = 0;
 
     (void)memset(sysKeyboardSnap, 0, sizeof(sysKeyboardSnap));
@@ -151,7 +168,7 @@ int16_t KeysPump_KeysCache_find(KeysPump_KeysCache const * const me,
                                 uint8_t targetVk)
 {
     DBC_REQUIRE(130, me != (KeysPump_KeysCache *)0 &&
-                     me->curCursor <= BSP_KEYSPUMP_MAX_CACHE_KEYS);
+                     me->curCursor <= BSP_KEYS_MAX_CACHE_KEYS);
 
     for (uint8_t i = 0; i < me->curCursor; ++i) {
         if (me->keysBuff[i] == targetVk) {
@@ -166,7 +183,7 @@ bool KeysPump_KeysCache_tryRelease(KeysPump_KeysCache * const me,
                                    uint8_t targetVk)
 {
     DBC_REQUIRE(140, me != (KeysPump_KeysCache *)0 &&
-                     me->curCursor <= BSP_KEYSPUMP_MAX_CACHE_KEYS);
+                     me->curCursor <= BSP_KEYS_MAX_CACHE_KEYS);
 
     int16_t const targetIdx = KeysPump_KeysCache_find(me, targetVk);
     if (targetIdx < 0) {
@@ -191,7 +208,7 @@ bool KeysPump_KeysCache_append(KeysPump_KeysCache * const me,
         return false;
     }
 
-    if (me->curCursor < BSP_KEYSPUMP_MAX_CACHE_KEYS) {
+    if (me->curCursor < BSP_KEYS_MAX_CACHE_KEYS) {
         me->keysBuff[me->curCursor] = targetVk;
         ++me->curCursor;
         return true;
@@ -474,6 +491,8 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
 
             KeysPump_KeysCache_append(&ao->keysCache, e->code);
 
+            KeysPump_postKeysDown2ControlBroker(ao, e->code, &ao->keysCache);
+
             if ( // lctrl NONE...
                 e->code == BSP_KEY_LCONTROL &&
                 ao->keysCache.curCursor == 1
@@ -485,6 +504,7 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
         }
         case KEYS_KEY_UP_SIG: {
             KeysPump_KeysCache_tryRelease(&ao->keysCache, e->code);
+            KeysPump_postKeysUp2ControlBroker(ao, e->code, &ao->keysCache);
             return _SM_HANDLED();
         }
         default: {
@@ -507,6 +527,9 @@ static SM_RetState KeysPump_proxy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt c
     switch (e->sig) {
         case KEYS_KEY_DOWN_SIG: {
             KeysPump_KeysCache_append(&ao->keysCache, e->code);
+
+            KeysPump_postKeysDown2ControlBroker(ao, e->code, &ao->keysCache);
+
             if ((*ao->vtbl.isQuitProxy)(ao->keysCache.keysBuff)) {
                 return _SM_TRAN(&KeysPump_proxy_preQuit);
             } else {
@@ -515,6 +538,7 @@ static SM_RetState KeysPump_proxy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt c
         }
         case KEYS_KEY_UP_SIG: {
             KeysPump_KeysCache_tryRelease(&ao->keysCache, e->code);
+            KeysPump_postKeysUp2ControlBroker(ao, e->code, &ao->keysCache);
             return _SM_TRAN(&KeysPump_proxy);
         }
         default: {
@@ -537,6 +561,8 @@ static SM_RetState KeysPump_proxy_preQuit_(SM_Hsm * const me, KeysPump_KeyEvt co
     switch (e->sig) {
         case KEYS_KEY_DOWN_SIG: {
             if (KeysPump_KeysCache_append(&ao->keysCache, e->code)) {
+                KeysPump_postKeysDown2ControlBroker(ao, e->code,
+                                                    &ao->keysCache);
                 return _SM_TRAN(&KeysPump_proxy);
             } else {
                 return _SM_HANDLED();
@@ -544,6 +570,7 @@ static SM_RetState KeysPump_proxy_preQuit_(SM_Hsm * const me, KeysPump_KeyEvt co
         }
         case KEYS_KEY_UP_SIG: {
             KeysPump_KeysCache_tryRelease(&ao->keysCache, e->code);
+            KeysPump_postKeysUp2ControlBroker(ao, e->code, &ao->keysCache);
             if (ao->keysCache.curCursor == 0) { // empty
                 return _SM_TRAN(&KeysPump_spy);
             } else {

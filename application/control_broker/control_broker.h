@@ -13,15 +13,17 @@ enum ControlBroker_Signals {
 
     CONTROLBROKER_KEY_DOWN_SIG,
     CONTROLBROKER_KEY_UP_SIG,
-    CONTROLBROKER_ALT_KEY_DOWN_SIG,
-    CONTROLBROKER_ALT_KEY_UP_SIG,
 
     CONTROLBROKER_MAX_SIG
 };
 
+#include "bsp_keys.h"
+
 typedef struct {
     SST_Evt super;
-    uint8_t vk;
+    uint8_t code;
+    uint8_t len;
+    uint8_t keysBuff[BSP_KEYS_MAX_CACHE_KEYS];
 } ControlBrokerEvt;
 
 //============================================================================

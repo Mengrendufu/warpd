@@ -12,6 +12,7 @@
 #include "sm_assert.h"
 #include "bsp.h"
 #include "sm_hsm.h"
+#include "bsp_keys.h"
 #include "bsp_keys_pump.h"
 
 DBC_MODULE_NAME("bsp") // for DBC assertions in this module

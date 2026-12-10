@@ -1,13 +1,16 @@
 //============================================================================
 #include <stdio.h>
+#include <string.h>
 
 #include "sst.h"
 #include "sm_port.h"
 #include "dbc_assert.h"
-#include "control_broker.h"
+
 #include "bsp.h"
 #include "bsp_keys.h"
 #include "bsp_keys_pump.h"
+
+#include "control_broker.h"
 
 DBC_MODULE_NAME("control_broker")
 
@@ -47,13 +50,24 @@ SM_HsmState SM_HSM_ROM ControlBroker_active = {
 };
 
 // active_freeMode
+static SM_StatePtr ControlBroker_active_freeMode_init_(SM_Hsm * const me) SM_HSM_RETT;
 static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
 SM_HsmState SM_HSM_ROM ControlBroker_active_freeMode = {
     (SM_StatePtr)&ControlBroker_active,              // super
-    (SM_InitHandler)NULL,    // init_
+    (SM_InitHandler)&ControlBroker_active_freeMode_init_,    // init_
     (SM_ActionHandler)NULL, // entry_
     (SM_ActionHandler)NULL,  // exit_
     (SM_StateHandler)&ControlBroker_active_freeMode_         // handler
+};
+
+// active_freeMode_normal
+static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM ControlBroker_active_freeMode_normal = {
+    (SM_StatePtr)&ControlBroker_active_freeMode,              // super
+    (SM_InitHandler)NULL,    // init_
+    (SM_ActionHandler)NULL, // entry_
+    (SM_ActionHandler)NULL,  // exit_
+    (SM_StateHandler)&ControlBroker_active_freeMode_normal_         // handler
 };
 
 // helpers ===================================================================
@@ -91,29 +105,21 @@ static void ControlBroker_postControlBrokerCmd(uint8_t active_quit) {
     SST_Task_post(AO_ControlBroker, evt);
 }
 
-static void ControlBroker_postKeyCode(uint8_t vk, uint8_t state) {
-    SST_Signal sig;
-
-    switch (state) {
-        case BSP_KEY_STATE_UP:
-            sig = CONTROLBROKER_KEY_UP_SIG;
-            break;
-        case BSP_KEY_STATE_DOWN:
-            sig = CONTROLBROKER_KEY_DOWN_SIG;
-            break;
-        case BSP_KEY_STATE_ALT_UP:
-            sig = CONTROLBROKER_ALT_KEY_UP_SIG;
-            break;
-        case BSP_KEY_STATE_ALT_DOWN:
-            sig = CONTROLBROKER_ALT_KEY_DOWN_SIG;
-            break;
-        default:
-            sig = CONTROLBROKER_KEY_DOWN_SIG;
-            break;
-    }
-
+static void ControlBroker_postKeyCode(uint8_t keyCode, uint8_t keyState,
+                                      uint8_t len,
+                                      uint8_t const * const keysSnap)
+{
+    SST_Signal const sig = (keyState != 0U) ? CONTROLBROKER_KEY_DOWN_SIG
+                                            : CONTROLBROKER_KEY_UP_SIG;
     ControlBrokerEvt * const evt = SST_NEW(ControlBrokerEvt, sig);
-    evt->vk = vk;
+
+    evt->code = keyCode;
+    evt->len = (len < BSP_KEYS_MAX_CACHE_KEYS)
+               ? len
+               : BSP_KEYS_MAX_CACHE_KEYS;
+    (void)memset(evt->keysBuff, 0, sizeof evt->keysBuff);
+    (void)memcpy(evt->keysBuff, keysSnap, evt->len);
+
     SST_Task_post(AO_ControlBroker, &evt->super);
 }
 
@@ -207,9 +213,36 @@ static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * cons
 }
 
 // active_freeMode
+static SM_StatePtr ControlBroker_active_freeMode_init_(SM_Hsm * const me) SM_HSM_RETT {
+    (void)me;
+    return _SM_INIT(&ControlBroker_active_freeMode_normal);
+}
 static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
     switch (e->sig) {
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+// active_freeMode_normal
+static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
+    (void)me;
+    switch (e->sig) {
+        case CONTROLBROKER_KEY_DOWN_SIG: {
+            ControlBrokerEvt const * const evt = (ControlBrokerEvt *)e;
+            if (evt->code == BSP_KEY_H) {
+                // move left
+            } else if (evt->code == BSP_KEY_J) {
+                // move down
+            } else if (evt->code == BSP_KEY_K) {
+                // move up
+            } else if (evt->code == BSP_KEY_L) {
+                // move right
+            }
+            return _SM_HANDLED();
+        }
         default: {
             return _SM_SUPER();
         }

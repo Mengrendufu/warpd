@@ -171,4 +171,7 @@ BSP_Key BSP_keyFromNative(unsigned int nativeKey);
 //............................................................................
 bool BSP_keyIsModifier(BSP_Key key);
 
+//============================================================================
+#define BSP_KEYS_MAX_CACHE_KEYS 8U
+
 #endif // BSP_KEYS_H_
