@@ -401,9 +401,9 @@ static SM_RetState KeysPump_spy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt con
         case KEYS_KEY_DOWN_SIG: {
             KeysPump_KeysCache_append(&ao->keysCache, e->code);
             if ((*ao->vtbl.isEnterProxy)(ao->keysCache.keysBuff)) {
-                return _SM_TRAN(&KeysPump_spy_preProxy);;
+                return _SM_TRAN(&KeysPump_spy_preProxy);
             } else {
-                return _SM_TRAN(&KeysPump_spy);
+                return _SM_HANDLED();
             }
         }
         case KEYS_KEY_UP_SIG: {
