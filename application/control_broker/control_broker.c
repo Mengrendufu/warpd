@@ -1,4 +1,6 @@
 //============================================================================
+#include <stdio.h>
+
 #include "sst.h"
 #include "sm_port.h"
 #include "dbc_assert.h"
@@ -20,13 +22,38 @@ typedef struct {
 static SM_StatePtr ControlBroker_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT;
 
 // inactive
+static void ControlBroker_inactive_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void ControlBroker_inactive_exit_(SM_Hsm * const me) SM_HSM_RETT;
 static SM_RetState ControlBroker_inactive_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
 SM_HsmState SM_HSM_ROM ControlBroker_inactive = {
     (SM_StatePtr)SM_HSM_TOP,              // super
     (SM_InitHandler)NULL,    // init_
+    (SM_ActionHandler)ControlBroker_inactive_entry_, // entry_
+    (SM_ActionHandler)ControlBroker_inactive_exit_,  // exit_
+    (SM_StateHandler)&ControlBroker_inactive_         // handler
+};
+
+// active
+static SM_StatePtr ControlBroker_active_init_(SM_Hsm * const me) SM_HSM_RETT;
+static void ControlBroker_active_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT;
+static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM ControlBroker_active = {
+    (SM_StatePtr)SM_HSM_TOP,              // super
+    (SM_InitHandler)&ControlBroker_active_init_,    // init_
+    (SM_ActionHandler)&ControlBroker_active_entry_, // entry_
+    (SM_ActionHandler)&ControlBroker_active_exit_,  // exit_
+    (SM_StateHandler)&ControlBroker_active_         // handler
+};
+
+// active_freeMode
+static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM ControlBroker_active_freeMode = {
+    (SM_StatePtr)&ControlBroker_active,              // super
+    (SM_InitHandler)NULL,    // init_
     (SM_ActionHandler)NULL, // entry_
     (SM_ActionHandler)NULL,  // exit_
-    (SM_StateHandler)&ControlBroker_inactive_         // handler
+    (SM_StateHandler)&ControlBroker_active_freeMode_         // handler
 };
 
 // helpers ===================================================================
@@ -134,7 +161,53 @@ static SM_StatePtr ControlBroker_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT {
 }
 
 // inactive
+static void ControlBroker_inactive_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    (void)me;
+    printf("ENTRY::ControlBroker_inactive\n");
+}
+static void ControlBroker_inactive_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    (void)me;
+    printf("EXIT::ControlBroker_inactive\n");
+}
 static SM_RetState ControlBroker_inactive_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
+    (void)me;
+    switch (e->sig) {
+        case CONTROLBROKER_ENTER_ACTIVE_SIG: {
+            return _SM_TRAN(&ControlBroker_active);
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+// active
+static SM_StatePtr ControlBroker_active_init_(SM_Hsm * const me) SM_HSM_RETT {
+    (void)me;
+    return _SM_INIT(&ControlBroker_active_freeMode);
+}
+static void ControlBroker_active_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    (void)me;
+    printf("ENTRY::ControlBroker_active\n");
+}
+static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    (void)me;
+    printf("EXIT::ControlBroker_active\n");
+}
+static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
+    (void)me;
+    switch (e->sig) {
+        case CONTROLBROKER_QUIT_ACTIVE_SIG: {
+            return _SM_TRAN(&ControlBroker_inactive);
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+// active_freeMode
+static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
     switch (e->sig) {
         default: {
