@@ -271,11 +271,9 @@ static LRESULT CALLBACK WindowHook_keyboard_(int nCode,
     keyEvt.sig = isPressed ? KEYS_KEY_DOWN_SIG : KEYS_KEY_UP_SIG;
     keyEvt.code = (uint8_t)key;
 
+    bool const wasOnSpy = KeyPump_checkIsOnSpy(&KeysPump_inst_);
     (*KeysPump_inst_.dispatch)(&KeysPump_inst_, &keyEvt);
-
-    return KeyPump_checkIsOnSpy(&KeysPump_inst_)
-           ? CallNextHookEx(NULL, nCode, wParam, lParam)
-           : 1;
+    return wasOnSpy ? CallNextHookEx(NULL, nCode, wParam, lParam) : 1;
 }
 
 //............................................................................
