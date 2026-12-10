@@ -43,6 +43,4 @@ void KeysPump_mountVtbl(KeysPump_Vtbl * const vtbl);
 
 void KeysPump_start(void);
 
-
-
 #endif // BSP_KEYSPUMP_H_
