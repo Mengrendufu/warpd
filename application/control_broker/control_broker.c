@@ -25,6 +25,13 @@ typedef struct {
     uint8_t b;
 } CB_MouseEvt;
 
+// One key event decoded once: the signal to dispatch and the modifier set that
+// came with it (so nobody has to walk the snapshot twice).
+typedef struct {
+    CB_MouseEvt ev;
+    uint8_t mods;
+} CB_MouseDecoded;
+
 #define CB_NO_SIG ((SST_Signal)0U)
 
 #define CONTROLBROKER_TICK_MS 10
@@ -412,22 +419,19 @@ static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt con
 // Decodes one key event into the signal the machines consume. The combination
 // is derived from the key snapshot carried by the event, so the machines never
 // see a key code or a modifier: they only see what happened.
-static CB_MouseEvt ControlBroker_decode(ControlBrokerEvt const * const evt,
-                                        uint8_t const pressed) {
+static CB_MouseDecoded ControlBroker_decode(ControlBrokerEvt const * const evt,
+                                           uint8_t const pressed) {
+    CB_MouseDecoded out;
     CB_MouseEvt ev;
-    bool ctrl = false;
     BSP_Key const key = (BSP_Key)evt->code;
 
     ev.sig = CB_NO_SIG;
     ev.a = 0U;
     ev.b = pressed;
 
-    for (uint8_t n = 0; n < evt->len; ++n) {
-        if ((evt->keysBuff[n] == BSP_KEY_LCONTROL) ||
-            (evt->keysBuff[n] == BSP_KEY_RCONTROL)) {
-            ctrl = true;
-        }
-    }
+    out.mods = ControlBroker_modsOf(evt);
+
+    bool const ctrl = ((out.mods & CB_MOD_CTRL) != 0U);
 
     switch (key) {
         case BSP_KEY_H: {
@@ -507,17 +511,18 @@ static CB_MouseEvt ControlBroker_decode(ControlBrokerEvt const * const evt,
         }
     }
 
-    return ev;
+    out.ev = ev;
+    return out;
 }
 
 static void ControlBroker_routeKey(ControlBroker * const ao,
                                    ControlBrokerEvt const * const evt,
                                    uint8_t const pressed) {
-    CB_MouseEvt const ev = ControlBroker_decode(evt, pressed);
+    CB_MouseDecoded const decoded = ControlBroker_decode(evt, pressed);
+    CB_MouseEvt const ev = decoded.ev;
 
     // The tier follows the held modifiers; it is part of the cursor model.
-    CB_Mouse_setTier(&ao->mouse,
-                     ControlBroker_tierOf(ControlBroker_modsOf(evt)));
+    CB_Mouse_setTier(&ao->mouse, ControlBroker_tierOf(decoded.mods));
 
     if ((ev.sig == CONTROLBROKER_CURSOR_AXIS_SIG) ||
         (ev.sig == CONTROLBROKER_CURSOR_SCROLL_SIG)) {
