@@ -6,7 +6,7 @@
 typedef bool (*KeysPump_Sink_ModeKeyIdentify)(uint8_t * const keysBuff);
 typedef void (*KeysPump_Sink_PostControlCommand)(uint8_t active_quit);
 typedef void (*KeysPump_Sink_PostKeyCode)(uint8_t keyCode, uint8_t keyState,
-                                          uint8_t fresh, uint8_t len,
+                                          uint8_t len,
                                           uint8_t const * const keysSnap);
 typedef struct {
     KeysPump_Sink_ModeKeyIdentify isEnterProxy;

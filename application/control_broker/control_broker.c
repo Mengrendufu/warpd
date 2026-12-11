@@ -28,6 +28,9 @@ typedef struct {
 
     SST_TimeEvt mouseMoveTick;
     CB_Mouse mouse;
+
+    uint8_t prevKeys[BSP_KEYS_MAX_CACHE_KEYS];
+    uint8_t prevLen;
 } ControlBroker;
 
 // HSM declaration ===========================================================
@@ -115,6 +118,26 @@ static uint8_t ControlBroker_modsOf(ControlBrokerEvt const * const evt) {
     return mods;
 }
 
+// A key is fresh when it was not part of the snapshot carried by the previous
+// key event. Repeats and missed key-ups both fall out of this comparison, and
+// the snapshot inherits the pump cache's healing (prune/re-snapshot).
+static bool ControlBroker_isFresh(ControlBroker const * const ao,
+                                  ControlBrokerEvt const * const evt) {
+    for (uint8_t i = 0; i < ao->prevLen; ++i) {
+        if (ao->prevKeys[i] == evt->code) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void ControlBroker_rememberKeys(ControlBroker * const ao,
+                                       ControlBrokerEvt const * const evt) {
+    (void)memset(ao->prevKeys, 0, sizeof ao->prevKeys);
+    (void)memcpy(ao->prevKeys, evt->keysBuff, evt->len);
+    ao->prevLen = evt->len;
+}
+
 static CB_MouseTier ControlBroker_tierOf(uint8_t const mods) {
     if ((mods & CB_MOD_SHIFT) != 0U) {
         return CB_MOUSE_TIER_SUPER_SLOW;
@@ -163,7 +186,7 @@ static void ControlBroker_postControlBrokerCmd(uint8_t active_quit) {
 }
 
 static void ControlBroker_postKeyCode(uint8_t keyCode, uint8_t keyState,
-                                      uint8_t fresh, uint8_t len,
+                                      uint8_t len,
                                       uint8_t const * const keysSnap)
 {
     SST_Signal const sig = (keyState != 0U) ? CONTROLBROKER_KEY_DOWN_SIG
@@ -171,7 +194,6 @@ static void ControlBroker_postKeyCode(uint8_t keyCode, uint8_t keyState,
     ControlBrokerEvt * const evt = SST_NEW(ControlBrokerEvt, sig);
 
     evt->code = keyCode;
-    evt->fresh = fresh;
     evt->len = (len < BSP_KEYS_MAX_CACHE_KEYS)
                ? len
                : BSP_KEYS_MAX_CACHE_KEYS;
@@ -257,6 +279,8 @@ static void ControlBroker_active_entry_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
 
     CB_Mouse_reset(&ao->mouse);
+    ao->prevLen = 0U;
+    (void)memset(ao->prevKeys, 0, sizeof ao->prevKeys);
 
     printf("ENTRY::ControlBroker_active\n");
 }
@@ -307,7 +331,7 @@ static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_
             ControlBrokerEvt const * const evt =
                                         SST_EVT_DOWNCAST(ControlBrokerEvt, e);
             bool const pressed = (e->sig == CONTROLBROKER_KEY_DOWN_SIG);
-            bool const fresh = (evt->fresh != 0U) && pressed;
+            bool const fresh = pressed && ControlBroker_isFresh(ao, evt);
             uint8_t const mods = ControlBroker_modsOf(evt);
             CB_MouseEdge edge = CB_MOUSE_EDGE_NONE;
 
@@ -442,6 +466,7 @@ static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_
                 (void)SST_TimeEvt_disarm(&ao->mouseMoveTick);
             }
 
+            ControlBroker_rememberKeys(ao, evt);
             return _SM_HANDLED();
         }
         default: {

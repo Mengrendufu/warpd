@@ -125,10 +125,10 @@ void KeysPump_requestQuit(void) {
 }
 
 static void KeysPump_postKeysDown2ControlBroker(KeysPump * const me,
-    uint8_t keyCode, uint8_t fresh,
+    uint8_t keyCode,
     KeysPump_KeysCache const * const keyBuff)
 {
-    (*me->vtbl.tellControlBrokerKey)(keyCode, 1, fresh,
+    (*me->vtbl.tellControlBrokerKey)(keyCode, 1,
                                      keyBuff->curCursor,
                                      keyBuff->keysBuff);
 }
@@ -136,7 +136,7 @@ static void KeysPump_postKeysUp2ControlBroker(KeysPump * const me,
     uint8_t keyCode,
     KeysPump_KeysCache const * const keyBuff)
 {
-    (*me->vtbl.tellControlBrokerKey)(keyCode, 0, 0,
+    (*me->vtbl.tellControlBrokerKey)(keyCode, 0,
                                      keyBuff->curCursor,
                                      keyBuff->keysBuff);
 }
@@ -526,11 +526,9 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
                 KeysPump_pruneStale(&ao->keysCache);
             }
 
-            bool const fresh =
-                                KeysPump_KeysCache_append(&ao->keysCache, e->code);
+            (void)KeysPump_KeysCache_append(&ao->keysCache, e->code);
 
             KeysPump_postKeysDown2ControlBroker(ao, e->code,
-                                                (uint8_t)(fresh ? 1U : 0U),
                                                 &ao->keysCache);
 
             if ( // lctrl NONE...
@@ -574,11 +572,9 @@ static SM_RetState KeysPump_proxy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt c
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
     switch (e->sig) {
         case KEYS_KEY_DOWN_SIG: {
-            bool const fresh =
-                                KeysPump_KeysCache_append(&ao->keysCache, e->code);
+            (void)KeysPump_KeysCache_append(&ao->keysCache, e->code);
 
             KeysPump_postKeysDown2ControlBroker(ao, e->code,
-                                                (uint8_t)(fresh ? 1U : 0U),
                                                 &ao->keysCache);
 
             if ((*ao->vtbl.isQuitProxy)(ao->keysCache.keysBuff)) {
@@ -612,7 +608,7 @@ static SM_RetState KeysPump_proxy_preQuit_(SM_Hsm * const me, KeysPump_KeyEvt co
     switch (e->sig) {
         case KEYS_KEY_DOWN_SIG: {
             if (KeysPump_KeysCache_append(&ao->keysCache, e->code)) {
-                KeysPump_postKeysDown2ControlBroker(ao, e->code, 1U,
+                KeysPump_postKeysDown2ControlBroker(ao, e->code,
                                                     &ao->keysCache);
                 return _SM_TRAN(&KeysPump_proxy);
             } else {
