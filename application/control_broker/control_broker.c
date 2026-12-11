@@ -361,6 +361,13 @@ static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_
                     }
                     break;
                 }
+                case BSP_KEY_PERIOD: {
+                    if (fresh) {
+                        CB_Mouse_click(&ao->mouse, CB_MOUSE_BTN_LEFT);
+                        KeysPump_requestQuit();
+                    }
+                    break;
+                }
                 case BSP_KEY_U: {
                     if ((mods & CB_MOD_CTRL) != 0U) {
                         edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,

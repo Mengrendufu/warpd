@@ -43,4 +43,8 @@ void KeysPump_mountVtbl(KeysPump_Vtbl * const vtbl);
 
 void KeysPump_start(void);
 
+// Asks the pump to leave proxy and hand the keyboard back. Safe to call from
+// any thread; the pump performs the transition itself.
+void KeysPump_requestQuit(void);
+
 #endif // BSP_KEYSPUMP_H_

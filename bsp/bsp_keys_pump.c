@@ -17,6 +17,7 @@ DBC_MODULE_NAME("bsp_keys_pump")
 enum KeysPump_Signals {
     KEYS_KEY_DOWN_SIG,
     KEYS_KEY_UP_SIG,
+    KEYS_QUIT_REQ_SIG,
 
     KEYSPUMP_MAX_SIGNALS
 };
@@ -103,8 +104,24 @@ SM_HsmState SM_HSM_ROM KeysPump_proxy_preQuit = {
 };
 
 // helpers ===================================================================
+#define KEYSPUMP_WM_QUIT (WM_APP + 1U)
+
 static bool KeyPump_checkIsOnSpy(KeysPump * const me) {
     return (me->isOnSpy == true);
+}
+
+// Written by whichever thread asks for the quit, read only by the pump thread.
+static volatile LONG KeysPump_quitRequested_;
+static DWORD KeysPump_pumpTid_;
+
+void KeysPump_requestQuit(void) {
+    BOOL posted;
+
+    DBC_REQUIRE(730, KeysPump_pumpTid_ != 0U);
+
+    (void)InterlockedExchange(&KeysPump_quitRequested_, 1L);
+    posted = PostThreadMessageW(KeysPump_pumpTid_, KEYSPUMP_WM_QUIT, 0U, 0U);
+    DBC_ASSERT(740, posted != 0);
 }
 
 static void KeysPump_postKeysDown2ControlBroker(KeysPump * const me,
@@ -220,6 +237,20 @@ bool KeysPump_KeysCache_append(KeysPump_KeysCache * const me,
 // constructor ===============================================================
 static KeysPump KeysPump_inst_;
 
+// Turns a pending quit request into a state machine event. Runs on the pump
+// thread from the wake-up message: the HSM is not shared.
+static void KeysPump_consumeQuitRequest(void) {
+    KeysPump_KeyEvt evt;
+
+    if (InterlockedExchange(&KeysPump_quitRequested_, 0L) == 0L) {
+        return;
+    }
+
+    evt.sig = KEYS_QUIT_REQ_SIG;
+    evt.code = (uint8_t)BSP_KEY_NONE;
+    (*KeysPump_inst_.dispatch)(&KeysPump_inst_, &evt);
+}
+
 void KeysPump_mountVtbl(KeysPump_Vtbl * const vtbl) {
     DBC_REQUIRE(100, vtbl != (KeysPump_Vtbl *)0);
     KeysPump_inst_.vtbl = *vtbl;
@@ -323,6 +354,8 @@ static DWORD WINAPI pump_thread_(void *arg) {
 
     KeysPump * const pKeysPump = (KeysPump * const)arg;
 
+    KeysPump_pumpTid_ = GetCurrentThreadId();
+
     KeysPump_ctor(pKeysPump);
 
     (*pKeysPump->init)(pKeysPump, (void *)0);
@@ -333,6 +366,10 @@ static DWORD WINAPI pump_thread_(void *arg) {
     KeysPump_preFillSnap(pKeysPump);
 
     while (GetMessageW(&msg, NULL, 0U, 0U) > 0) {
+        if (msg.message == KEYSPUMP_WM_QUIT) {
+            KeysPump_consumeQuitRequest();
+            continue;
+        }
         (void)TranslateMessage(&msg);
         (void)DispatchMessageW(&msg);
     }
@@ -509,6 +546,14 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
             KeysPump_KeysCache_tryRelease(&ao->keysCache, e->code);
             KeysPump_postKeysUp2ControlBroker(ao, e->code, &ao->keysCache);
             return _SM_HANDLED();
+        }
+        case KEYS_QUIT_REQ_SIG: {
+            // Hand the keyboard back only once nothing is held, so the
+            // application never sees an unpaired key-up.
+            if (ao->keysCache.curCursor == 0U) {
+                return _SM_TRAN(&KeysPump_spy);
+            }
+            return _SM_TRAN(&KeysPump_proxy_preQuit);
         }
         default: {
             return _SM_SUPER();
