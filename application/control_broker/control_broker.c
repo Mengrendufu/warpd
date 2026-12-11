@@ -10,6 +10,7 @@
 #include "bsp_keys.h"
 #include "bsp_keys_pump.h"
 #include "bsp_mouse.h"
+#include "cb_draw.h"
 #include "cb_mouse.h"
 
 #include "control_broker.h"
@@ -83,24 +84,25 @@ SM_HsmState SM_HSM_ROM ControlBroker_active = {
 };
 
 // active_freeMode
-static SM_StatePtr ControlBroker_active_freeMode_init_(SM_Hsm * const me) SM_HSM_RETT;
 static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
 SM_HsmState SM_HSM_ROM ControlBroker_active_freeMode = {
     (SM_StatePtr)&ControlBroker_active,              // super
-    (SM_InitHandler)&ControlBroker_active_freeMode_init_,    // init_
+    (SM_InitHandler)NULL,    // init_
     (SM_ActionHandler)NULL, // entry_
     (SM_ActionHandler)NULL,  // exit_
     (SM_StateHandler)&ControlBroker_active_freeMode_         // handler
 };
 
-// active_freeMode_normal
-static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
-SM_HsmState SM_HSM_ROM ControlBroker_active_freeMode_normal = {
-    (SM_StatePtr)&ControlBroker_active_freeMode,              // super
+// active_hint
+static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static void ControlBroker_active_hint_exit_(SM_Hsm * const me) SM_HSM_RETT;
+static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM ControlBroker_active_hint = {
+    (SM_StatePtr)&ControlBroker_active,              // super
     (SM_InitHandler)NULL,    // init_
-    (SM_ActionHandler)NULL, // entry_
-    (SM_ActionHandler)NULL,  // exit_
-    (SM_StateHandler)&ControlBroker_active_freeMode_normal_         // handler
+    (SM_ActionHandler)&ControlBroker_active_hint_entry_, // entry_
+    (SM_ActionHandler)&ControlBroker_active_hint_exit_,  // exit_
+    (SM_StateHandler)&ControlBroker_active_hint_         // handler
 };
 
 // Mouse::Cursor -- owns the tick lifecycle (idle / moving)
@@ -336,6 +338,8 @@ void ControlBroker_start(void) {
         &ControlBroker_postKeyCode
     };
     KeysPump_mountVtbl(&sinkVtbl);
+
+    (void)CB_Draw_start();
 }
 
 // HSM implementation ========================================================
@@ -401,21 +405,6 @@ static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * cons
     }
 }
 
-// active_freeMode
-static SM_StatePtr ControlBroker_active_freeMode_init_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
-    return _SM_INIT(&ControlBroker_active_freeMode_normal);
-}
-static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
-    (void)me;
-    switch (e->sig) {
-        default: {
-            return _SM_SUPER();
-        }
-    }
-}
-
-// active_freeMode_normal
 // Decodes one key event into the signal the machines consume. The combination
 // is derived from the key snapshot carried by the event, so the machines never
 // see a key code or a modifier: they only see what happened.
@@ -540,7 +529,7 @@ static void ControlBroker_routeKey(ControlBroker * const ao,
             : CONTROLBROKER_CURSOR_IDLE_SIG);
 }
 
-static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
+static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
 
     switch (e->sig) {
@@ -551,13 +540,70 @@ static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_
         }
         case CONTROLBROKER_KEY_DOWN_SIG:
         case CONTROLBROKER_KEY_UP_SIG: {
-            ControlBroker_routeKey(
-                ao, SST_EVT_DOWNCAST(ControlBrokerEvt, e),
-                (uint8_t)((e->sig == CONTROLBROKER_KEY_DOWN_SIG) ? 1U : 0U));
+            ControlBrokerEvt const * const evt =
+                                        SST_EVT_DOWNCAST(ControlBrokerEvt, e);
+            bool const pressed = (e->sig == CONTROLBROKER_KEY_DOWN_SIG);
+
+            if (pressed && (evt->code == (uint8_t)BSP_KEY_F)) {
+                return _SM_TRAN(&ControlBroker_active_hint);
+            }
+
+            ControlBroker_routeKey(ao, evt, (uint8_t)(pressed ? 1U : 0U));
             return _SM_HANDLED();
         }
         default: {
             return _SM_SUPER();
+        }
+    }
+}
+
+// active_hint ===============================================================
+static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
+
+    // Leaving freeMode must not leave a drag or a running tick behind.
+    ControlBroker_cursorIdle(ao);
+    ControlBroker_clickerReset(ao);
+
+    (void)CB_Draw_hintEnter();
+    printf("ENTRY::ControlBroker_hint\n");
+}
+
+static void ControlBroker_active_hint_exit_(SM_Hsm * const me) SM_HSM_RETT {
+    (void)me;
+
+    (void)CB_Draw_hintLeave();
+    printf("EXIT::ControlBroker_hint\n");
+}
+
+static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
+    (void)me;
+
+    switch (e->sig) {
+        // The topology lives in the draw thread: forward the key and let it
+        // decide what the character means.
+        case CONTROLBROKER_KEY_DOWN_SIG:
+        case CONTROLBROKER_KEY_UP_SIG: {
+            ControlBrokerEvt const * const evt =
+                                        SST_EVT_DOWNCAST(ControlBrokerEvt, e);
+
+            if ((e->sig == CONTROLBROKER_KEY_DOWN_SIG) &&
+                (evt->code == (uint8_t)BSP_KEY_ESCAPE)) {
+                return _SM_TRAN(&ControlBroker_active_freeMode);
+            }
+
+            (void)CB_Draw_hintKey(evt->code,
+                                  (uint8_t)((e->sig == CONTROLBROKER_KEY_DOWN_SIG)
+                                                ? 1U
+                                                : 0U));
+            return _SM_HANDLED();
+        }
+        case CONTROLBROKER_HINT_DONE_SIG: {
+            // The draw side already moved the cursor: only the mode is left.
+            return _SM_TRAN(&ControlBroker_active_freeMode);
+        }
+        default: {
+            return _SM_HANDLED();
         }
     }
 }
