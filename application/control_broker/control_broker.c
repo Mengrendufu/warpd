@@ -9,15 +9,25 @@
 #include "bsp.h"
 #include "bsp_keys.h"
 #include "bsp_keys_pump.h"
+#include "bsp_mouse.h"
+#include "cb_mouse.h"
 
 #include "control_broker.h"
 
 DBC_MODULE_NAME("control_broker")
 
+#define CONTROLBROKER_TICK_MS 10
+#define CONTROLBROKER_TICK_TICKS (BSP_TICKS_PER_SEC / 100U)
+#define CONTROLBROKER_SPEED_PX_S 300
+#define CONTROLBROKER_MILLI 1000
+
 //============================================================================
 typedef struct {
     SST_Task super;
     SM_Hsm hsm_;
+
+    SST_TimeEvt mouseMoveTick;
+    CB_Mouse mouse;
 } ControlBroker;
 
 // HSM declaration ===========================================================
@@ -71,6 +81,53 @@ SM_HsmState SM_HSM_ROM ControlBroker_active_freeMode_normal = {
 };
 
 // helpers ===================================================================
+#define CB_MOD_SHIFT 0x01U
+#define CB_MOD_CTRL 0x02U
+#define CB_MOD_ALT 0x04U
+
+// Modifier set derived from the key snapshot that came with the event.
+static uint8_t ControlBroker_modsOf(ControlBrokerEvt const * const evt) {
+    uint8_t mods = 0U;
+
+    for (uint8_t i = 0; i < evt->len; ++i) {
+        switch ((BSP_Key)evt->keysBuff[i]) {
+            case BSP_KEY_LSHIFT:
+            case BSP_KEY_RSHIFT: {
+                mods |= CB_MOD_SHIFT;
+                break;
+            }
+            case BSP_KEY_LCONTROL:
+            case BSP_KEY_RCONTROL: {
+                mods |= CB_MOD_CTRL;
+                break;
+            }
+            case BSP_KEY_LALT:
+            case BSP_KEY_RALT: {
+                mods |= CB_MOD_ALT;
+                break;
+            }
+            default: {
+                break;
+            }
+        }
+    }
+
+    return mods;
+}
+
+static CB_MouseTier ControlBroker_tierOf(uint8_t const mods) {
+    if ((mods & CB_MOD_SHIFT) != 0U) {
+        return CB_MOUSE_TIER_SUPER_SLOW;
+    }
+    if ((mods & CB_MOD_CTRL) != 0U) {
+        return CB_MOUSE_TIER_SLOW;
+    }
+    if ((mods & CB_MOD_ALT) != 0U) {
+        return CB_MOUSE_TIER_FAST;
+    }
+    return CB_MOUSE_TIER_NORMAL;
+}
+
 // Mount to BSP_KeysPump .....................................................
 static bool ControlBroker_isEnterActive(uint8_t * const keysBuff) {
     if (keysBuff[0] == BSP_KEY_LCONTROL && keysBuff[1] == BSP_KEY_SPACE) {
@@ -106,7 +163,7 @@ static void ControlBroker_postControlBrokerCmd(uint8_t active_quit) {
 }
 
 static void ControlBroker_postKeyCode(uint8_t keyCode, uint8_t keyState,
-                                      uint8_t len,
+                                      uint8_t fresh, uint8_t len,
                                       uint8_t const * const keysSnap)
 {
     SST_Signal const sig = (keyState != 0U) ? CONTROLBROKER_KEY_DOWN_SIG
@@ -114,6 +171,7 @@ static void ControlBroker_postKeyCode(uint8_t keyCode, uint8_t keyState,
     ControlBrokerEvt * const evt = SST_NEW(ControlBrokerEvt, sig);
 
     evt->code = keyCode;
+    evt->fresh = fresh;
     evt->len = (len < BSP_KEYS_MAX_CACHE_KEYS)
                ? len
                : BSP_KEYS_MAX_CACHE_KEYS;
@@ -141,6 +199,9 @@ void ControlBroker_ctor(void) {
     SST_Task_ctor(&ControlBroker_inst_.super,
                   (SST_Handler)&ControlBroker_init,
                   (SST_Handler)&ControlBroker_dispatch);
+
+    SST_TimeEvt_ctor(&ControlBroker_inst_.mouseMoveTick,
+                     CONTROLBROKER_TICK_SIG, AO_ControlBroker);
 }
 
 void ControlBroker_start(void) {
@@ -193,11 +254,17 @@ static SM_StatePtr ControlBroker_active_init_(SM_Hsm * const me) SM_HSM_RETT {
     return _SM_INIT(&ControlBroker_active_freeMode);
 }
 static void ControlBroker_active_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
+
+    CB_Mouse_reset(&ao->mouse);
+
     printf("ENTRY::ControlBroker_active\n");
 }
 static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
+
+    CB_Mouse_releaseAll(&ao->mouse);
+    (void)SST_TimeEvt_disarm(&ao->mouseMoveTick);
     printf("EXIT::ControlBroker_active\n");
 }
 static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
@@ -228,19 +295,146 @@ static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt con
 
 // active_freeMode_normal
 static SM_RetState ControlBroker_active_freeMode_normal_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
-    (void)me;
+    ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
+
     switch (e->sig) {
-        case CONTROLBROKER_KEY_DOWN_SIG: {
-            ControlBrokerEvt const * const evt = (ControlBrokerEvt *)e;
-            if (evt->code == BSP_KEY_H) {
-                // move left
-            } else if (evt->code == BSP_KEY_J) {
-                // move down
-            } else if (evt->code == BSP_KEY_K) {
-                // move up
-            } else if (evt->code == BSP_KEY_L) {
-                // move right
+        case CONTROLBROKER_TICK_SIG: {
+            CB_Mouse_tick(&ao->mouse);
+            return _SM_HANDLED();
+        }
+        case CONTROLBROKER_KEY_DOWN_SIG:
+        case CONTROLBROKER_KEY_UP_SIG: {
+            ControlBrokerEvt const * const evt =
+                                        SST_EVT_DOWNCAST(ControlBrokerEvt, e);
+            bool const pressed = (e->sig == CONTROLBROKER_KEY_DOWN_SIG);
+            bool const fresh = (evt->fresh != 0U) && pressed;
+            uint8_t const mods = ControlBroker_modsOf(evt);
+            CB_MouseEdge edge = CB_MOUSE_EDGE_NONE;
+
+            switch ((BSP_Key)evt->code) {
+                case BSP_KEY_H: {
+                    edge = CB_Mouse_setAxis(&ao->mouse, CB_MOUSE_AXIS_LEFT,
+                                            pressed);
+                    break;
+                }
+                case BSP_KEY_J: {
+                    edge = CB_Mouse_setAxis(&ao->mouse, CB_MOUSE_AXIS_DOWN,
+                                            pressed);
+                    break;
+                }
+                case BSP_KEY_K: {
+                    edge = CB_Mouse_setAxis(&ao->mouse, CB_MOUSE_AXIS_UP,
+                                            pressed);
+                    break;
+                }
+                case BSP_KEY_L: {
+                    edge = CB_Mouse_setAxis(&ao->mouse, CB_MOUSE_AXIS_RIGHT,
+                                            pressed);
+                    break;
+                }
+
+                case BSP_KEY_LSHIFT:
+                case BSP_KEY_RSHIFT:
+                case BSP_KEY_LCONTROL:
+                case BSP_KEY_RCONTROL:
+                case BSP_KEY_LALT:
+                case BSP_KEY_RALT: {
+                    CB_Mouse_setTier(&ao->mouse, ControlBroker_tierOf(mods));
+                    break;
+                }
+
+                case BSP_KEY_SEMICOLON: {
+                    if (fresh) {
+                        CB_Mouse_click(&ao->mouse, CB_MOUSE_BTN_LEFT);
+                    }
+                    break;
+                }
+                case BSP_KEY_QUOTE: {
+                    if (fresh) {
+                        CB_Mouse_click(&ao->mouse, CB_MOUSE_BTN_RIGHT);
+                    }
+                    break;
+                }
+                case BSP_KEY_I: {
+                    if (fresh) {
+                        CB_Mouse_press(&ao->mouse, CB_MOUSE_BTN_LEFT);
+                    }
+                    break;
+                }
+                case BSP_KEY_U: {
+                    if ((mods & CB_MOD_CTRL) != 0U) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,
+                                                  -10, pressed);
+                    } else if (fresh) {
+                        CB_Mouse_release(&ao->mouse, CB_MOUSE_BTN_LEFT);
+                    }
+                    break;
+                }
+
+                case BSP_KEY_E: {
+                    if (!pressed) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,
+                                                  0, false);
+                    } else if ((mods & CB_MOD_CTRL) != 0U) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,
+                                                  1, true);
+                    }
+                    break;
+                }
+                case BSP_KEY_Y: {
+                    if (!pressed) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,
+                                                  0, false);
+                    } else if ((mods & CB_MOD_CTRL) != 0U) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,
+                                                  -1, true);
+                    }
+                    break;
+                }
+                case BSP_KEY_D: {
+                    if (!pressed) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,
+                                                  0, false);
+                    } else if ((mods & CB_MOD_CTRL) != 0U) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_V,
+                                                  10, true);
+                    }
+                    break;
+                }
+                case BSP_KEY_W: {
+                    if (!pressed) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_H,
+                                                  0, false);
+                    } else if ((mods & CB_MOD_CTRL) != 0U) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_H,
+                                                  -1, true);
+                    }
+                    break;
+                }
+                case BSP_KEY_R: {
+                    if (!pressed) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_H,
+                                                  0, false);
+                    } else if ((mods & CB_MOD_CTRL) != 0U) {
+                        edge = CB_Mouse_setScroll(&ao->mouse, CB_MOUSE_SCROLL_H,
+                                                  1, true);
+                    }
+                    break;
+                }
+
+                default: {
+                    break; // not a key of this mode: swallow it here
+                }
             }
+
+            if (edge == CB_MOUSE_EDGE_STARTED) {
+                (void)SST_TimeEvt_arm(&ao->mouseMoveTick,
+                                      CONTROLBROKER_TICK_TICKS,
+                                      CONTROLBROKER_TICK_TICKS);
+            } else if (edge == CB_MOUSE_EDGE_STOPPED) {
+                (void)SST_TimeEvt_disarm(&ao->mouseMoveTick);
+            }
+
             return _SM_HANDLED();
         }
         default: {

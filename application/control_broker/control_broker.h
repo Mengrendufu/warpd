@@ -10,6 +10,7 @@ enum ControlBroker_Signals {
 
     CONTROLBROKER_ENTER_ACTIVE_SIG,
     CONTROLBROKER_QUIT_ACTIVE_SIG,
+    CONTROLBROKER_TICK_SIG,
 
     CONTROLBROKER_KEY_DOWN_SIG,
     CONTROLBROKER_KEY_UP_SIG,
@@ -23,6 +24,7 @@ typedef struct {
     SST_Evt super;
     uint8_t code;
     uint8_t len;
+    uint8_t fresh; // 1 = first press of this key (not an autorepeat)
     uint8_t keysBuff[BSP_KEYS_MAX_CACHE_KEYS];
 } ControlBrokerEvt;
 

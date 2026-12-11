@@ -43,6 +43,9 @@ void SM_onAssert(char const * const module, int const label) {
 
 //============================================================================
 void BSP_init(void) {
+    // Per-monitor DPI awareness must be set before anything creates a window
+    // or installs a hook; otherwise cursor coordinates are virtualised.
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 }
 
 void BSP_ledOn(void) {

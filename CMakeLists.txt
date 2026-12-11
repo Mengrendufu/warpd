@@ -70,6 +70,7 @@ add_library(bsp OBJECT
 	${WARPD_ROOT}/bsp/bsp.c
 	${WARPD_ROOT}/bsp/bsp_keys_win32.c
 	${WARPD_ROOT}/bsp/bsp_keys_pump.c
+	${WARPD_ROOT}/bsp/bsp_mouse_win32.c
 )
 target_include_directories(bsp PUBLIC ${WARPD_ROOT}/bsp)
 target_link_libraries(bsp PUBLIC sm_sst sm_hsm port_headers)
@@ -80,6 +81,7 @@ add_executable(warpd
 	${WARPD_ROOT}/application/main.c
 	${WARPD_ROOT}/application/blinky/blinky.c
 	${WARPD_ROOT}/application/control_broker/control_broker.c
+	${WARPD_ROOT}/application/control_broker/cb_mouse.c
 )
 target_include_directories(warpd PRIVATE
 	${WARPD_ROOT}/application
