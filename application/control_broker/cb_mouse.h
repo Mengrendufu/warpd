@@ -37,22 +37,14 @@ typedef enum {
     CB_MOUSE_BTN_RIGHT
 } CB_MouseButton;
 
-// Reported after an intent change so the caller can drive the tick.
-typedef enum {
-    CB_MOUSE_EDGE_NONE = 0,
-    CB_MOUSE_EDGE_STARTED, // needs the tick: arm it
-    CB_MOUSE_EDGE_STOPPED  // nothing left to animate: disarm it
-} CB_MouseEdge;
-
 //............................................................................
+// Continuous quantities only: intents that can be set repeatedly without side
+// effects. Edge/pairing semantics live in the state machines above this.
 typedef struct {
     bool left;
     bool right;
     bool up;
     bool down;
-
-    bool leftDown;
-    bool rightDown;
 
     CB_MouseTier tier;
 
@@ -63,20 +55,18 @@ typedef struct {
     int8_t scrollUnitH;
     int32_t scrollRemV; // 1/CB_MOUSE_SUBPX notch
     int32_t scrollRemH;
-
-    bool moving;   // a direction is held
-    bool scrolling; // a scroll axis is held
 } CB_Mouse;
 
 //============================================================================
 void CB_Mouse_reset(CB_Mouse * const me);
-void CB_Mouse_stop(CB_Mouse * const me);
 
-CB_MouseEdge CB_Mouse_setAxis(CB_Mouse * const me, CB_MouseAxis axis,
-                              bool pressed);
-CB_MouseEdge CB_Mouse_setScroll(CB_Mouse * const me, CB_MouseScrollAxis axis,
-                                int units, bool pressed);
+void CB_Mouse_setAxis(CB_Mouse * const me, CB_MouseAxis axis, bool pressed);
+void CB_Mouse_setScroll(CB_Mouse * const me, CB_MouseScrollAxis axis,
+                        int units, bool pressed);
 void CB_Mouse_setTier(CB_Mouse * const me, CB_MouseTier tier);
+
+bool CB_Mouse_isMoving(CB_Mouse const * const me);
+bool CB_Mouse_isScrolling(CB_Mouse const * const me);
 
 // Computes this tick's whole-pixel step. Returns false when nothing is due.
 bool CB_Mouse_step(CB_Mouse * const me, int * const dx, int * const dy);
@@ -84,12 +74,11 @@ bool CB_Mouse_step(CB_Mouse * const me, int * const dx, int * const dy);
 // Applies one tick: movement and scrolling.
 void CB_Mouse_tick(CB_Mouse * const me);
 
-// One-shot and holdable button actions.
-void CB_Mouse_click(CB_Mouse * const me, CB_MouseButton button);
-void CB_Mouse_press(CB_Mouse * const me, CB_MouseButton button);
-void CB_Mouse_release(CB_Mouse * const me, CB_MouseButton button);
+// The first step of a motion episode (called on entering the moving state).
+void CB_Mouse_kick(CB_Mouse * const me);
 
-// Releases every button this layer still holds (leaving proxy).
-void CB_Mouse_releaseAll(CB_Mouse * const me);
+// Raw button actions. Pairing is the clicker state machine's job.
+void CB_Mouse_click(CB_Mouse * const me, CB_MouseButton button);
+void CB_Mouse_button(CB_Mouse * const me, CB_MouseButton button, bool pressed);
 
 #endif // CB_MOUSE_H_

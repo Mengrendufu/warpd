@@ -25,38 +25,12 @@ static BSP_MouseButton CB_Mouse_buttonOf(CB_MouseButton const button) {
                                           : BSP_MOUSE_BTN_LEFT;
 }
 
-static bool * CB_Mouse_flagOf(CB_Mouse * const me, CB_MouseButton const button) {
-    return (button == CB_MOUSE_BTN_RIGHT) ? &me->rightDown : &me->leftDown;
-}
-
 //............................................................................
-static bool CB_Mouse_needsTick(CB_Mouse const * const me) {
-    return me->moving || me->scrolling;
-}
-
-static CB_MouseEdge CB_Mouse_edgeOf(bool const wasTicking,
-                                    CB_Mouse const * const me) {
-    bool const ticking = CB_Mouse_needsTick(me);
-
-    if (ticking && !wasTicking) {
-        return CB_MOUSE_EDGE_STARTED;
-    }
-    if (!ticking && wasTicking) {
-        return CB_MOUSE_EDGE_STOPPED;
-    }
-    return CB_MOUSE_EDGE_NONE;
-}
-
 void CB_Mouse_reset(CB_Mouse * const me) {
     me->left = false;
     me->right = false;
     me->up = false;
     me->down = false;
-
-    me->moving = false;
-
-    me->leftDown = false;
-    me->rightDown = false;
 
     me->tier = CB_MOUSE_TIER_NORMAL;
     me->remX = 0;
@@ -66,33 +40,12 @@ void CB_Mouse_reset(CB_Mouse * const me) {
     me->scrollUnitH = 0;
     me->scrollRemV = 0;
     me->scrollRemH = 0;
-
-    me->moving = false;
-    me->scrolling = false;
 }
 
 //............................................................................
-void CB_Mouse_stop(CB_Mouse * const me) {
-    me->left = false;
-    me->right = false;
-    me->up = false;
-    me->down = false;
-
-    me->scrollUnitV = 0;
-    me->scrollUnitH = 0;
-    me->scrollRemV = 0;
-    me->scrollRemH = 0;
-
-    me->moving = false;
-    me->scrolling = false;
-    me->remX = 0;
-    me->remY = 0;
-}
-
-//............................................................................
-CB_MouseEdge CB_Mouse_setAxis(CB_Mouse * const me, CB_MouseAxis const axis,
-                              bool const pressed) {
-    bool const wasTicking = CB_Mouse_needsTick(me);
+void CB_Mouse_setAxis(CB_Mouse * const me, CB_MouseAxis const axis,
+                      bool const pressed) {
+    bool const wasMoving = CB_Mouse_isMoving(me);
 
     switch (axis) {
         case CB_MOUSE_AXIS_LEFT: {
@@ -112,25 +65,19 @@ CB_MouseEdge CB_Mouse_setAxis(CB_Mouse * const me, CB_MouseAxis const axis,
             break;
         }
         default: {
-            return CB_MOUSE_EDGE_NONE;
+            return;
         }
     }
 
-    me->moving = me->left || me->right || me->up || me->down;
-    if (!me->moving) {
+    if (wasMoving && !CB_Mouse_isMoving(me)) {
         me->remX = 0;
         me->remY = 0;
     }
-
-    return CB_Mouse_edgeOf(wasTicking, me);
 }
 
 //............................................................................
-CB_MouseEdge CB_Mouse_setScroll(CB_Mouse * const me,
-                                CB_MouseScrollAxis const axis,
-                                int const units, bool const pressed) {
-    bool const wasTicking = CB_Mouse_needsTick(me);
-
+void CB_Mouse_setScroll(CB_Mouse * const me, CB_MouseScrollAxis const axis,
+                        int const units, bool const pressed) {
     if (axis == CB_MOUSE_SCROLL_H) {
         me->scrollUnitH = pressed ? (int8_t)units : 0;
         if (!pressed) {
@@ -142,15 +89,21 @@ CB_MouseEdge CB_Mouse_setScroll(CB_Mouse * const me,
             me->scrollRemV = 0;
         }
     }
-
-    me->scrolling = (me->scrollUnitV != 0) || (me->scrollUnitH != 0);
-
-    return CB_Mouse_edgeOf(wasTicking, me);
 }
 
 //............................................................................
 void CB_Mouse_setTier(CB_Mouse * const me, CB_MouseTier const tier) {
     me->tier = tier;
+}
+
+//............................................................................
+bool CB_Mouse_isMoving(CB_Mouse const * const me) {
+    return me->left || me->right || me->up || me->down;
+}
+
+//............................................................................
+bool CB_Mouse_isScrolling(CB_Mouse const * const me) {
+    return (me->scrollUnitV != 0) || (me->scrollUnitH != 0);
 }
 
 //............................................................................
@@ -225,6 +178,43 @@ void CB_Mouse_tick(CB_Mouse * const me) {
 }
 
 //............................................................................
+// The first step of a motion episode, executed on entering the moving state:
+// one immediate notch per active scroll axis and one immediate movement step,
+// so a tap produces a visible effect instead of waiting for the tick rate.
+void CB_Mouse_kick(CB_Mouse * const me) {
+    int dx = 0;
+    int dy = 0;
+
+    if (me->scrollUnitV != 0) {
+        BSP_mouseScrollV((int)me->scrollUnitV);
+    }
+    if (me->scrollUnitH != 0) {
+        BSP_mouseScrollH((int)me->scrollUnitH);
+    }
+
+    if (CB_Mouse_isMoving(me)) {
+        int32_t const speed = CB_Mouse_speedOf(me->tier);
+
+        if (me->left) {
+            me->remX -= speed * CB_MOUSE_TICK_MS;
+        }
+        if (me->right) {
+            me->remX += speed * CB_MOUSE_TICK_MS;
+        }
+        if (me->up) {
+            me->remY -= speed * CB_MOUSE_TICK_MS;
+        }
+        if (me->down) {
+            me->remY += speed * CB_MOUSE_TICK_MS;
+        }
+    }
+
+    if (CB_Mouse_step(me, &dx, &dy)) {
+        BSP_mouseMoveRel(dx, dy);
+    }
+}
+
+//............................................................................
 void CB_Mouse_click(CB_Mouse * const me, CB_MouseButton const button) {
     (void)me;
 
@@ -233,30 +223,8 @@ void CB_Mouse_click(CB_Mouse * const me, CB_MouseButton const button) {
 }
 
 //............................................................................
-void CB_Mouse_press(CB_Mouse * const me, CB_MouseButton const button) {
-    bool * const flag = CB_Mouse_flagOf(me, button);
-
-    if (*flag) {
-        return;
-    }
-    *flag = true;
-    BSP_mouseButton(CB_Mouse_buttonOf(button), true);
-}
-
-//............................................................................
-void CB_Mouse_release(CB_Mouse * const me, CB_MouseButton const button) {
-    bool * const flag = CB_Mouse_flagOf(me, button);
-
-    if (!*flag) {
-        return;
-    }
-    *flag = false;
-    BSP_mouseButton(CB_Mouse_buttonOf(button), false);
-}
-
-//............................................................................
-void CB_Mouse_releaseAll(CB_Mouse * const me) {
-    CB_Mouse_release(me, CB_MOUSE_BTN_LEFT);
-    CB_Mouse_release(me, CB_MOUSE_BTN_RIGHT);
-    CB_Mouse_stop(me);
+void CB_Mouse_button(CB_Mouse * const me, CB_MouseButton const button,
+                     bool const pressed) {
+    (void)me;
+    BSP_mouseButton(CB_Mouse_buttonOf(button), pressed);
 }
