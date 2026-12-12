@@ -590,9 +590,9 @@ static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt con
 static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
 
-    // Leaving freeMode must not leave a drag or a running tick behind.
+    // Stop the cursor, but leave the clicker alone: a held button is exactly a
+    // drag in progress, and the jump this mode performs is what extends it.
     CB_Cursor_idle(&ao->cursor);
-    CB_Clicker_reset(&ao->clicker);
 
     (void)Draw_hintEnter();
     printf("ENTRY::ControlBroker_hint\n");
