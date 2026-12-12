@@ -2,6 +2,7 @@
 #include "sst.h"
 #include "bsp.h"
 #include "blinky.h"
+#include "draw.h"
 #include "control_broker.h"
 
 //============================================================================
@@ -16,6 +17,11 @@ int main(void) {
     SST_EvtPool_init(smallSto, sizeof(smallSto), sizeof(smallSto[0]));
     // medium
     // large
+
+    // The draw thread is a peer of the active objects: it is not an SST task, so
+    // it comes up on its own and the broker only sinks its completion into it.
+    Draw_ctor();
+    Draw_start();
 
     Blinky_ctor();
     Blinky_start();

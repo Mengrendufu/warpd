@@ -82,12 +82,13 @@ add_executable(warpd
 	${WARPD_ROOT}/application/blinky/blinky.c
 	${WARPD_ROOT}/application/control_broker/control_broker.c
 	${WARPD_ROOT}/application/control_broker/cb_mouse.c
-	${WARPD_ROOT}/application/control_broker/cb_draw_win32.c
+	${WARPD_ROOT}/application/draw/draw_win32.c
 )
 target_include_directories(warpd PRIVATE
 	${WARPD_ROOT}/application
 	${WARPD_ROOT}/application/blinky
 	${WARPD_ROOT}/application/control_broker
+	${WARPD_ROOT}/application/draw
 )
 target_link_libraries(warpd PRIVATE sst_config port_headers bsp sm_sst sm_hsm)
 target_sources(warpd PRIVATE

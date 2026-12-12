@@ -10,7 +10,7 @@
 #include "bsp_keys.h"
 #include "bsp_keys_pump.h"
 #include "bsp_mouse.h"
-#include "cb_draw.h"
+#include "draw.h"
 #include "cb_mouse.h"
 
 #include "control_broker.h"
@@ -329,6 +329,13 @@ static void ControlBroker_dispatch(ControlBroker * const me, SST_Evt const * con
     SM_Hsm_dispatch_(&me->hsm_, e);
 }
 
+// The draw thread reports a finished selection from itself: it only rings the
+// sink, and the broker turns that into an event on its own queue.
+static void ControlBroker_drawHintDone(void) {
+    SST_Task_post(AO_ControlBroker,
+                  SST_NEW(SST_Evt, CONTROLBROKER_HINT_DONE_SIG));
+}
+
 void ControlBroker_ctor(void) {
     SST_Task_ctor(&ControlBroker_inst_.super,
                   (SST_Handler)&ControlBroker_init,
@@ -336,6 +343,12 @@ void ControlBroker_ctor(void) {
 
     SST_TimeEvt_ctor(&ControlBroker_inst_.mouseTimeEvt,
                      CONTROLBROKER_TICK_SIG, AO_ControlBroker);
+
+    // sink the verb
+    Draw_Vtbl drawSinkVtbl = {
+        &ControlBroker_drawHintDone
+    };
+    Draw_mountVtbl(&drawSinkVtbl);
 }
 
 void ControlBroker_start(void) {
@@ -352,8 +365,6 @@ void ControlBroker_start(void) {
         &ControlBroker_postKeyCode
     };
     KeysPump_mountVtbl(&sinkVtbl);
-
-    (void)CB_Draw_start();
 }
 
 // HSM implementation ========================================================
@@ -583,13 +594,13 @@ static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Cursor_idle(&ao->cursor);
     CB_Clicker_reset(&ao->clicker);
 
-    (void)CB_Draw_hintEnter();
+    (void)Draw_hintEnter();
     printf("ENTRY::ControlBroker_hint\n");
 }
 static void ControlBroker_active_hint_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
 
-    (void)CB_Draw_hintLeave();
+    (void)Draw_hintLeave();
     printf("EXIT::ControlBroker_hint\n");
 }
 static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
@@ -607,7 +618,7 @@ static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const *
                 (evt->code == (uint8_t)BSP_KEY_ESCAPE)) {
                 return _SM_TRAN(&ControlBroker_active_freeMode);
             } else {
-                (void)CB_Draw_hintKey(evt->code,
+                (void)Draw_hintKey(evt->code,
                                       (uint8_t)((e->sig == CONTROLBROKER_KEY_DOWN_SIG)
                                                     ? 1U
                                                     : 0U));
