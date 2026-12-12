@@ -250,14 +250,13 @@ static uint8_t ControlBroker_modsOf(ControlBrokerEvt const * const evt) {
 static CB_MouseTier ControlBroker_tierOf(uint8_t const mods) {
     if ((mods & CB_MOD_SHIFT) != 0U) {
         return CB_MOUSE_TIER_SUPER_SLOW;
-    }
-    if ((mods & CB_MOD_CTRL) != 0U) {
+    } else if ((mods & CB_MOD_CTRL) != 0U) {
         return CB_MOUSE_TIER_SLOW;
-    }
-    if ((mods & CB_MOD_ALT) != 0U) {
+    } else if ((mods & CB_MOD_ALT) != 0U) {
         return CB_MOUSE_TIER_FAST;
+    } else {
+        return CB_MOUSE_TIER_NORMAL;
     }
-    return CB_MOUSE_TIER_NORMAL;
 }
 
 // Mount to BSP_KeysPump .....................................................
@@ -528,11 +527,20 @@ static void ControlBroker_routeKey(ControlBroker * const ao,
     // The tier follows the held modifiers; it is part of the cursor model.
     CB_Mouse_setTier(&ao->cursor.mouse, ControlBroker_tierOf(decoded.mods));
 
-    if ((ev.sig == CONTROLBROKER_CURSOR_AXIS_SIG) ||
-        (ev.sig == CONTROLBROKER_CURSOR_SCROLL_SIG)) {
-        (void)SM_Hsm_dispatch_(&ao->cursor.hsm_, &ev);
-    } else if (ev.sig == CONTROLBROKER_CLICKER_KEY_SIG) {
-        (void)SM_Hsm_dispatch_(&ao->clicker.hsm_, &ev);
+    switch (ev.sig) {
+        case CONTROLBROKER_CURSOR_AXIS_SIG:
+        case CONTROLBROKER_CURSOR_SCROLL_SIG: {
+            (void)SM_Hsm_dispatch_(&ao->cursor.hsm_, &ev);
+            return;
+        }
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            (void)SM_Hsm_dispatch_(&ao->clicker.hsm_, &ev);
+            return;
+        }
+        default: {
+            // No machine owns this key: there is nothing to hand over.
+            return;
+        }
     }
 }
 
@@ -554,10 +562,10 @@ static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt con
 
             if (pressed && (evt->code == (uint8_t)BSP_KEY_F)) {
                 return _SM_TRAN(&ControlBroker_active_hint);
+            } else {
+                ControlBroker_routeKey(ao, evt, (uint8_t)(pressed ? 1U : 0U));
+                return _SM_HANDLED();
             }
-
-            ControlBroker_routeKey(ao, evt, (uint8_t)(pressed ? 1U : 0U));
-            return _SM_HANDLED();
         }
         default: {
             return _SM_SUPER();
@@ -596,20 +604,20 @@ static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const *
             if ((e->sig == CONTROLBROKER_KEY_DOWN_SIG) &&
                 (evt->code == (uint8_t)BSP_KEY_ESCAPE)) {
                 return _SM_TRAN(&ControlBroker_active_freeMode);
+            } else {
+                (void)CB_Draw_hintKey(evt->code,
+                                      (uint8_t)((e->sig == CONTROLBROKER_KEY_DOWN_SIG)
+                                                    ? 1U
+                                                    : 0U));
+                return _SM_HANDLED();
             }
-
-            (void)CB_Draw_hintKey(evt->code,
-                                  (uint8_t)((e->sig == CONTROLBROKER_KEY_DOWN_SIG)
-                                                ? 1U
-                                                : 0U));
-            return _SM_HANDLED();
         }
         case CONTROLBROKER_HINT_DONE_SIG: {
             // The draw side already moved the cursor: only the mode is left.
             return _SM_TRAN(&ControlBroker_active_freeMode);
         }
         default: {
-            return _SM_HANDLED();
+            return _SM_SUPER();
         }
     }
 }
@@ -642,36 +650,44 @@ static void ControlBroker_cursorMoving_exit_(SM_Hsm * const me) SM_HSM_RETT {
 
 static SM_RetState ControlBroker_cursorIdle_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     CB_Cursor * const cur = container_of(me, CB_Cursor, hsm_);
-    CB_MouseEvt const * const ev = (CB_MouseEvt const *)e;
 
-    // An intent only writes the model; the state itself never moves on it.
-    switch (ev->sig) {
+    // An intent only writes the model; the boundary test decides the exit.
+    switch (e->sig) {
         case CONTROLBROKER_CURSOR_AXIS_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
             CB_Mouse_setAxis(&cur->mouse, (CB_MouseAxis)ev->a, ev->b != 0U);
-            break;
+
+            if (CB_Mouse_isMoving(&cur->mouse) ||
+                CB_Mouse_isScrolling(&cur->mouse)) {
+                return _SM_TRAN(&ControlBroker_cursorMovingState);
+            } else {
+                return _SM_HANDLED();
+            }
         }
         case CONTROLBROKER_CURSOR_SCROLL_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
             CB_Mouse_setScroll(&cur->mouse, (CB_MouseScrollAxis)ev->a,
                                (int)(int8_t)ev->b, ev->b != 0U);
-            break;
+
+            if (CB_Mouse_isMoving(&cur->mouse) ||
+                CB_Mouse_isScrolling(&cur->mouse)) {
+                return _SM_TRAN(&ControlBroker_cursorMovingState);
+            } else {
+                return _SM_HANDLED();
+            }
         }
         default: {
-            break;
+            return _SM_SUPER();
         }
     }
-
-    // The machine owns the model, so it owns the boundary test as well.
-    if (CB_Mouse_isMoving(&cur->mouse) || CB_Mouse_isScrolling(&cur->mouse)) {
-        return _SM_TRAN(&ControlBroker_cursorMovingState);
-    }
-    return _SM_HANDLED();
 }
 
 static SM_RetState ControlBroker_cursorMoving_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     CB_Cursor * const cur = container_of(me, CB_Cursor, hsm_);
-    CB_MouseEvt const * const ev = (CB_MouseEvt const *)e;
 
-    switch (ev->sig) {
+    switch (e->sig) {
         case CONTROLBROKER_TICK_SIG: {
             CB_Mouse_tick(&cur->mouse); // movement and scrolling both happen here
             return _SM_HANDLED();
@@ -680,23 +696,34 @@ static SM_RetState ControlBroker_cursorMoving_(SM_Hsm * const me, SST_Evt const 
             return _SM_TRAN(&ControlBroker_cursorIdleState);
         }
         case CONTROLBROKER_CURSOR_AXIS_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
             CB_Mouse_setAxis(&cur->mouse, (CB_MouseAxis)ev->a, ev->b != 0U);
-            break;
+
+            if (CB_Mouse_isMoving(&cur->mouse) ||
+                CB_Mouse_isScrolling(&cur->mouse)) {
+                return _SM_HANDLED();
+            } else {
+                return _SM_TRAN(&ControlBroker_cursorIdleState);
+            }
         }
         case CONTROLBROKER_CURSOR_SCROLL_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
             CB_Mouse_setScroll(&cur->mouse, (CB_MouseScrollAxis)ev->a,
                                (int)(int8_t)ev->b, ev->b != 0U);
-            break;
+
+            if (CB_Mouse_isMoving(&cur->mouse) ||
+                CB_Mouse_isScrolling(&cur->mouse)) {
+                return _SM_HANDLED();
+            } else {
+                return _SM_TRAN(&ControlBroker_cursorIdleState);
+            }
         }
         default: {
-            break;
+            return _SM_SUPER();
         }
     }
-
-    if (!CB_Mouse_isMoving(&cur->mouse) && !CB_Mouse_isScrolling(&cur->mouse)) {
-        return _SM_TRAN(&ControlBroker_cursorIdleState);
-    }
-    return _SM_HANDLED();
 }
 
 // Mouse::Clicker ============================================================
@@ -707,29 +734,36 @@ static SM_StatePtr ControlBroker_clicker_initial_(SM_Hsm * const me) SM_HSM_RETT
 
 static SM_RetState ControlBroker_clickerIdle_(SM_Hsm * const me,
                                               SST_Evt const * const e) SM_HSM_RETT {
-    CB_MouseEvt const * const ev = (CB_MouseEvt const *)e;
-
     (void)me;
 
-    if ((ev->sig != CONTROLBROKER_CLICKER_KEY_SIG) || (ev->b == 0U)) {
-        return _SM_HANDLED();
-    }
+    switch (e->sig) {
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
 
-    switch (ev->a) {
-        case BSP_KEY_SEMICOLON: {
-            return _SM_TRAN(&ControlBroker_clickSemicolonState);
-        }
-        case BSP_KEY_QUOTE: {
-            return _SM_TRAN(&ControlBroker_clickQuoteState);
-        }
-        case BSP_KEY_PERIOD: {
-            return _SM_TRAN(&ControlBroker_clickPeriodState);
-        }
-        case BSP_KEY_I: {
-            return _SM_TRAN(&ControlBroker_clickerLeftHeldState);
+            if (ev->b == 0U) {
+                return _SM_HANDLED();
+            } else {
+                switch (ev->a) {
+                    case BSP_KEY_SEMICOLON: {
+                        return _SM_TRAN(&ControlBroker_clickSemicolonState);
+                    }
+                    case BSP_KEY_QUOTE: {
+                        return _SM_TRAN(&ControlBroker_clickQuoteState);
+                    }
+                    case BSP_KEY_PERIOD: {
+                        return _SM_TRAN(&ControlBroker_clickPeriodState);
+                    }
+                    case BSP_KEY_I: {
+                        return _SM_TRAN(&ControlBroker_clickerLeftHeldState);
+                    }
+                    default: {
+                        return _SM_HANDLED();
+                    }
+                }
+            }
         }
         default: {
-            return _SM_HANDLED();
+            return _SM_SUPER();
         }
     }
 }
@@ -750,31 +784,38 @@ static void ControlBroker_clickerLeftHeld_exit_(SM_Hsm * const me) SM_HSM_RETT {
 
 static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
                                                   SST_Evt const * const e) SM_HSM_RETT {
-    CB_MouseEvt const * const ev = (CB_MouseEvt const *)e;
-
     (void)me;
 
-    if (ev->sig == CONTROLBROKER_CLICKER_RESET_SIG) {
-        return _SM_TRAN(&ControlBroker_clickerIdleState);
-    }
+    switch (e->sig) {
+        case CONTROLBROKER_CLICKER_RESET_SIG: {
+            return _SM_TRAN(&ControlBroker_clickerIdleState);
+        }
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
 
-    if ((ev->sig == CONTROLBROKER_CLICKER_KEY_SIG) && (ev->b != 0U)) {
-        switch (ev->a) {
-            // The quit action outranks the hold: leaving leftHeld releases the
-            // button (its exit action), then the click-and-quit runs.
-            case BSP_KEY_PERIOD: {
-                return _SM_TRAN(&ControlBroker_clickPeriodState);
-            }
-            case BSP_KEY_U: {
-                return _SM_TRAN(&ControlBroker_clickerIdleState);
-            }
-            default: {
-                break;
+            if (ev->b == 0U) {
+                return _SM_HANDLED();
+            } else {
+                switch (ev->a) {
+                    // The quit action outranks the hold: leaving leftHeld
+                    // releases the button (its exit action), then the
+                    // click-and-quit runs.
+                    case BSP_KEY_PERIOD: {
+                        return _SM_TRAN(&ControlBroker_clickPeriodState);
+                    }
+                    case BSP_KEY_U: {
+                        return _SM_TRAN(&ControlBroker_clickerIdleState);
+                    }
+                    default: {
+                        return _SM_HANDLED();
+                    }
+                }
             }
         }
+        default: {
+            return _SM_SUPER();
+        }
     }
-
-    return _SM_HANDLED();
 }
 
 static void ControlBroker_clickSemicolon_entry_(SM_Hsm * const me) SM_HSM_RETT {
@@ -784,22 +825,28 @@ static void ControlBroker_clickSemicolon_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Mouse_click(CB_MOUSE_BTN_LEFT);
 }
 
-static SM_RetState ControlBroker_clickSemicolon_(SM_Hsm * const me,
-                                                 SST_Evt const * const e) SM_HSM_RETT {
-    CB_MouseEvt const * const ev = (CB_MouseEvt const *)e;
-
+static SM_RetState ControlBroker_clickSemicolon_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
 
-    // A latch holds while its own key is down: a repeated press lands on a
-    // state that does not react to it, so nothing has to filter repeats.
-    if (ev->sig == CONTROLBROKER_CLICKER_RESET_SIG) {
-        return _SM_TRAN(&ControlBroker_clickerIdleState);
+    switch (e->sig) {
+        case CONTROLBROKER_CLICKER_RESET_SIG: {
+            return _SM_TRAN(&ControlBroker_clickerIdleState);
+        }
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
+            // The latch holds while its own key is down: a repeated press lands
+            // on a state that does not react to it, so nothing filters repeats.
+            if ((ev->a == (uint8_t)BSP_KEY_SEMICOLON) && (ev->b == 0U)) {
+                return _SM_TRAN(&ControlBroker_clickerIdleState);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        default: {
+            return _SM_SUPER();
+        }
     }
-    if ((ev->sig == CONTROLBROKER_CLICKER_KEY_SIG) &&
-        (ev->a == (uint8_t)BSP_KEY_SEMICOLON) && (ev->b == 0U)) {
-        return _SM_TRAN(&ControlBroker_clickerIdleState);
-    }
-    return _SM_HANDLED();
 }
 
 static void ControlBroker_clickQuote_entry_(SM_Hsm * const me) SM_HSM_RETT {
@@ -811,20 +858,26 @@ static void ControlBroker_clickQuote_entry_(SM_Hsm * const me) SM_HSM_RETT {
 
 static SM_RetState ControlBroker_clickQuote_(SM_Hsm * const me,
                                              SST_Evt const * const e) SM_HSM_RETT {
-    CB_MouseEvt const * const ev = (CB_MouseEvt const *)e;
-
     (void)me;
 
-    // Same latch shape as the left click: the key's own release is the only
-    // thing that leaves this state.
-    if (ev->sig == CONTROLBROKER_CLICKER_RESET_SIG) {
-        return _SM_TRAN(&ControlBroker_clickerIdleState);
+    switch (e->sig) {
+        case CONTROLBROKER_CLICKER_RESET_SIG: {
+            return _SM_TRAN(&ControlBroker_clickerIdleState);
+        }
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
+            // The key's own release is the only thing that leaves this state.
+            if ((ev->a == (uint8_t)BSP_KEY_QUOTE) && (ev->b == 0U)) {
+                return _SM_TRAN(&ControlBroker_clickerIdleState);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        default: {
+            return _SM_SUPER();
+        }
     }
-    if ((ev->sig == CONTROLBROKER_CLICKER_KEY_SIG) &&
-        (ev->a == (uint8_t)BSP_KEY_QUOTE) && (ev->b == 0U)) {
-        return _SM_TRAN(&ControlBroker_clickerIdleState);
-    }
-    return _SM_HANDLED();
 }
 
 static void ControlBroker_clickPeriod_entry_(SM_Hsm * const me) SM_HSM_RETT {
@@ -837,18 +890,25 @@ static void ControlBroker_clickPeriod_entry_(SM_Hsm * const me) SM_HSM_RETT {
 
 static SM_RetState ControlBroker_clickPeriod_(SM_Hsm * const me,
                                               SST_Evt const * const e) SM_HSM_RETT {
-    CB_MouseEvt const * const ev = (CB_MouseEvt const *)e;
-
     (void)me;
 
-    // Same latch shape as the left click, on the quit key: the pump is already
-    // on its way out, so only the release is left to wait for.
-    if (ev->sig == CONTROLBROKER_CLICKER_RESET_SIG) {
-        return _SM_TRAN(&ControlBroker_clickerIdleState);
+    switch (e->sig) {
+        case CONTROLBROKER_CLICKER_RESET_SIG: {
+            return _SM_TRAN(&ControlBroker_clickerIdleState);
+        }
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
+            // The pump is already on its way out, so only the release of the
+            // quit key is left to wait for.
+            if ((ev->a == (uint8_t)BSP_KEY_PERIOD) && (ev->b == 0U)) {
+                return _SM_TRAN(&ControlBroker_clickerIdleState);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        default: {
+            return _SM_SUPER();
+        }
     }
-    if ((ev->sig == CONTROLBROKER_CLICKER_KEY_SIG) &&
-        (ev->a == (uint8_t)BSP_KEY_PERIOD) && (ev->b == 0U)) {
-        return _SM_TRAN(&ControlBroker_clickerIdleState);
-    }
-    return _SM_HANDLED();
 }
