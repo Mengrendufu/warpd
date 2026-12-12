@@ -21,8 +21,20 @@ static int32_t CB_Mouse_speedOf(CB_MouseTier const tier) {
 }
 
 static BSP_MouseButton CB_Mouse_buttonOf(CB_MouseButton const button) {
-    return (button == CB_MOUSE_BTN_RIGHT) ? BSP_MOUSE_BTN_RIGHT
-                                          : BSP_MOUSE_BTN_LEFT;
+    switch (button) {
+        case CB_MOUSE_BTN_RIGHT: {
+            return BSP_MOUSE_BTN_RIGHT;
+        }
+        case CB_MOUSE_BTN_BACK: {
+            return BSP_MOUSE_BTN_BACK;
+        }
+        case CB_MOUSE_BTN_FORWARD: {
+            return BSP_MOUSE_BTN_FORWARD;
+        }
+        default: {
+            return BSP_MOUSE_BTN_LEFT;
+        }
+    }
 }
 
 //............................................................................
@@ -215,9 +227,8 @@ void CB_Mouse_kick(CB_Mouse * const me) {
 }
 
 //............................................................................
-void CB_Mouse_click(CB_MouseButton const button) {
-    BSP_mouseButton(CB_Mouse_buttonOf(button), true);
-    BSP_mouseButton(CB_Mouse_buttonOf(button), false);
+void CB_Mouse_click(CB_MouseButton const button, uint8_t const mods) {
+    BSP_mouseClick(CB_Mouse_buttonOf(button), mods);
 }
 
 //............................................................................

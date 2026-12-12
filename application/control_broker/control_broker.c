@@ -50,10 +50,12 @@ typedef struct {
     CB_Mouse mouse;
 } CB_Cursor;
 
-// Mouse::Clicker -- the pairing machine. Its only data is its state: button
-// injection is stateless, so there is nothing else for it to keep.
+// Mouse::Clicker -- the pairing machine. Besides its state it keeps the modifier
+// set of the key that started the click: an entry action cannot see the event,
+// so the router leaves that context here before it dispatches.
 typedef struct {
     SM_Hsm hsm_;
+    uint8_t mods;
 } CB_Clicker;
 
 //============================================================================
@@ -192,6 +194,26 @@ SM_HsmState SM_HSM_ROM ControlBroker_clickPeriodState = {
     (SM_ActionHandler)&ControlBroker_clickPeriod_entry_,
     (SM_ActionHandler)NULL,
     (SM_StateHandler)&ControlBroker_clickPeriod_
+};
+
+static void ControlBroker_clickBack_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static SM_RetState ControlBroker_clickBack_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM ControlBroker_clickBackState = {
+    (SM_StatePtr)SM_HSM_TOP,
+    (SM_InitHandler)NULL,
+    (SM_ActionHandler)&ControlBroker_clickBack_entry_,
+    (SM_ActionHandler)NULL,
+    (SM_StateHandler)&ControlBroker_clickBack_
+};
+
+static void ControlBroker_clickForward_entry_(SM_Hsm * const me) SM_HSM_RETT;
+static SM_RetState ControlBroker_clickForward_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
+SM_HsmState SM_HSM_ROM ControlBroker_clickForwardState = {
+    (SM_StatePtr)SM_HSM_TOP,
+    (SM_InitHandler)NULL,
+    (SM_ActionHandler)&ControlBroker_clickForward_entry_,
+    (SM_ActionHandler)NULL,
+    (SM_StateHandler)&ControlBroker_clickForward_
 };
 
 // helpers ===================================================================
@@ -515,6 +537,8 @@ static CB_MouseDecoded ControlBroker_decode(
         case BSP_KEY_SEMICOLON:
         case BSP_KEY_QUOTE:
         case BSP_KEY_PERIOD:
+        case BSP_KEY_BRACKET_LEFT:
+        case BSP_KEY_BRACKET_RIGHT:
         case BSP_KEY_I: {
             ev.sig = CONTROLBROKER_CLICKER_KEY_SIG;
             ev.a = (uint8_t)key;
@@ -547,6 +571,7 @@ static void ControlBroker_routeKey(ControlBroker * const ao,
             return;
         }
         case CONTROLBROKER_CLICKER_KEY_SIG: {
+            ao->clicker.mods = decoded.mods;
             (void)SM_Hsm_dispatch_(&ao->clicker.hsm_, &ev);
             return;
         }
@@ -628,6 +653,64 @@ static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const *
         case CONTROLBROKER_HINT_DONE_SIG: {
             // The draw side already moved the cursor: only the mode is left.
             return _SM_TRAN(&ControlBroker_active_freeMode);
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+static void ControlBroker_clickBack_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
+
+    printf("ENTRY::mouseClickBack\n");
+    CB_Mouse_click(CB_MOUSE_BTN_BACK, ck->mods);
+}
+static SM_RetState ControlBroker_clickBack_(SM_Hsm * const me,
+                                            SST_Evt const * const e) SM_HSM_RETT {
+    (void)me;
+
+    switch (e->sig) {
+        case CONTROLBROKER_CLICKER_RESET_SIG: {
+            return _SM_TRAN(&ControlBroker_clickerIdleState);
+        }
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
+            if ((ev->a == (uint8_t)BSP_KEY_BRACKET_LEFT) && (ev->b == 0U)) {
+                return _SM_TRAN(&ControlBroker_clickerIdleState);
+            } else {
+                return _SM_HANDLED();
+            }
+        }
+        default: {
+            return _SM_SUPER();
+        }
+    }
+}
+
+static void ControlBroker_clickForward_entry_(SM_Hsm * const me) SM_HSM_RETT {
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
+
+    printf("ENTRY::mouseClickForward\n");
+    CB_Mouse_click(CB_MOUSE_BTN_FORWARD, ck->mods);
+}
+static SM_RetState ControlBroker_clickForward_(SM_Hsm * const me,
+                                               SST_Evt const * const e) SM_HSM_RETT {
+    (void)me;
+
+    switch (e->sig) {
+        case CONTROLBROKER_CLICKER_RESET_SIG: {
+            return _SM_TRAN(&ControlBroker_clickerIdleState);
+        }
+        case CONTROLBROKER_CLICKER_KEY_SIG: {
+            CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
+
+            if ((ev->a == (uint8_t)BSP_KEY_BRACKET_RIGHT) && (ev->b == 0U)) {
+                return _SM_TRAN(&ControlBroker_clickerIdleState);
+            } else {
+                return _SM_HANDLED();
+            }
         }
         default: {
             return _SM_SUPER();
@@ -774,6 +857,12 @@ static SM_RetState ControlBroker_clickerIdle_(SM_Hsm * const me,
                     case BSP_KEY_PERIOD: {
                         return _SM_TRAN(&ControlBroker_clickPeriodState);
                     }
+                    case BSP_KEY_BRACKET_LEFT: {
+                        return _SM_TRAN(&ControlBroker_clickBackState);
+                    }
+                    case BSP_KEY_BRACKET_RIGHT: {
+                        return _SM_TRAN(&ControlBroker_clickForwardState);
+                    }
                     case BSP_KEY_I: {
                         return _SM_TRAN(&ControlBroker_clickerLeftHeldState);
                     }
@@ -840,10 +929,10 @@ static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
 }
 
 static void ControlBroker_clickSemicolon_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
     printf("ENTRY::mouseClickSemicolon\n");
-    CB_Mouse_click(CB_MOUSE_BTN_LEFT);
+    CB_Mouse_click(CB_MOUSE_BTN_LEFT, ck->mods);
 }
 
 static SM_RetState ControlBroker_clickSemicolon_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
@@ -871,10 +960,10 @@ static SM_RetState ControlBroker_clickSemicolon_(SM_Hsm * const me, SST_Evt cons
 }
 
 static void ControlBroker_clickQuote_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
     printf("ENTRY::mouseClickQuote\n");
-    CB_Mouse_click(CB_MOUSE_BTN_RIGHT);
+    CB_Mouse_click(CB_MOUSE_BTN_RIGHT, ck->mods);
 }
 
 static SM_RetState ControlBroker_clickQuote_(SM_Hsm * const me,
@@ -902,10 +991,10 @@ static SM_RetState ControlBroker_clickQuote_(SM_Hsm * const me,
 }
 
 static void ControlBroker_clickPeriod_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
     printf("ENTRY::mouseClickPeriod\n");
-    CB_Mouse_click(CB_MOUSE_BTN_LEFT);
+    CB_Mouse_click(CB_MOUSE_BTN_LEFT, ck->mods);
     KeysPump_requestQuit();
 }
 

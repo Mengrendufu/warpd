@@ -71,12 +71,72 @@ void BSP_mouseButton(BSP_MouseButton const button, bool const pressed) {
 
     (void)memset(&in, 0, sizeof in);
     in.type = INPUT_MOUSE;
-    in.mi.dwFlags = (button == BSP_MOUSE_BTN_RIGHT)
-                        ? (pressed ? MOUSEEVENTF_RIGHTDOWN
-                                   : MOUSEEVENTF_RIGHTUP)
-                        : (pressed ? MOUSEEVENTF_LEFTDOWN
-                                   : MOUSEEVENTF_LEFTUP);
+
+    switch (button) {
+        case BSP_MOUSE_BTN_RIGHT: {
+            in.mi.dwFlags = pressed ? MOUSEEVENTF_RIGHTDOWN
+                                    : MOUSEEVENTF_RIGHTUP;
+            break;
+        }
+        case BSP_MOUSE_BTN_BACK: {
+            in.mi.dwFlags = pressed ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP;
+            in.mi.mouseData = XBUTTON1;
+            break;
+        }
+        case BSP_MOUSE_BTN_FORWARD: {
+            in.mi.dwFlags = pressed ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP;
+            in.mi.mouseData = XBUTTON2;
+            break;
+        }
+        default: {
+            in.mi.dwFlags = pressed ? MOUSEEVENTF_LEFTDOWN
+                                    : MOUSEEVENTF_LEFTUP;
+            break;
+        }
+    }
+
     (void)SendInput(1, &in, sizeof in);
+}
+
+static void BSP_mouseVk(WORD const vk, bool const down) {
+    INPUT in;
+
+    (void)memset(&in, 0, sizeof in);
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = vk;
+    in.ki.dwFlags = down ? 0U : KEYEVENTF_KEYUP;
+    (void)SendInput(1, &in, sizeof in);
+}
+
+void BSP_mouseClick(BSP_MouseButton const button, uint8_t const mods) {
+    bool const shift = (mods & BSP_MOUSE_MOD_SHIFT) != 0U;
+    bool const ctrl = (mods & BSP_MOUSE_MOD_CTRL) != 0U;
+    bool const alt = (mods & BSP_MOUSE_MOD_ALT) != 0U;
+
+    // Press the modifiers the user is holding, click, lift them again. Their own
+    // key events were swallowed, so the application only learns about them here.
+    if (shift) {
+        BSP_mouseVk(VK_LSHIFT, true);
+    }
+    if (ctrl) {
+        BSP_mouseVk(VK_LCONTROL, true);
+    }
+    if (alt) {
+        BSP_mouseVk(VK_LMENU, true);
+    }
+
+    BSP_mouseButton(button, true);
+    BSP_mouseButton(button, false);
+
+    if (alt) {
+        BSP_mouseVk(VK_LMENU, false);
+    }
+    if (ctrl) {
+        BSP_mouseVk(VK_LCONTROL, false);
+    }
+    if (shift) {
+        BSP_mouseVk(VK_LSHIFT, false);
+    }
 }
 
 //............................................................................

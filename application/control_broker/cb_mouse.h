@@ -34,7 +34,9 @@ typedef enum {
 
 typedef enum {
     CB_MOUSE_BTN_LEFT = 0,
-    CB_MOUSE_BTN_RIGHT
+    CB_MOUSE_BTN_RIGHT,
+    CB_MOUSE_BTN_BACK,
+    CB_MOUSE_BTN_FORWARD
 } CB_MouseButton;
 
 //............................................................................
@@ -79,7 +81,7 @@ void CB_Mouse_kick(CB_Mouse * const me);
 
 // Raw button actions. They touch no model -- pairing belongs to the clicker
 // state machine, and the injection itself is stateless.
-void CB_Mouse_click(CB_MouseButton button);
+void CB_Mouse_click(CB_MouseButton button, uint8_t mods);
 void CB_Mouse_button(CB_MouseButton button, bool pressed);
 
 #endif // CB_MOUSE_H_
