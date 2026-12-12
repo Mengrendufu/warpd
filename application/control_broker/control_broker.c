@@ -658,6 +658,14 @@ static void ControlBroker_cursorMoving_exit_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(cur, ControlBroker, cursor);
 
     (void)SST_TimeEvt_disarm(&ao->mouseTimeEvt);
+
+    // Leaving the episode means no key is in effect any more. Without this the
+    // model keeps an axis that was still held when the mode changed -- hint
+    // forwards every key to the draw side, so the release never reaches this
+    // machine -- and the next key press would restart motion in a direction
+    // nobody is holding.
+    CB_Mouse_reset(&cur->mouse);
+
     printf("EXIT::mouseCursorMoving\n");
 }
 
