@@ -49,12 +49,23 @@ typedef struct {
     CB_Mouse mouse;
 } CB_Cursor;
 
+// u doubles as the drag release and, with ctrl, as scroll-up. The owner is
+// decided when the key goes down and kept until it comes up, so a press and its
+// release always reach the same machine.
+typedef enum {
+    CB_U_UP = 0,
+    CB_U_CLICKER,
+    CB_U_SCROLL
+} CB_UOwner;
+
 // Mouse::Clicker -- the pairing machine. Besides its state it keeps the modifier
 // set of the key that started the click: an entry action cannot see the event,
-// so the router leaves that context here before it dispatches.
+// so the router leaves that context here before it dispatches. uOwner is the
+// routing verdict for u, not part of the button model.
 typedef struct {
     SM_Hsm hsm_;
     uint8_t mods;
+    uint8_t uOwner;
 } CB_Clicker;
 
 //============================================================================
@@ -233,6 +244,7 @@ static void CB_Cursor_idle(CB_Cursor * const me) {
 }
 
 static void CB_Clicker_reset(CB_Clicker * const me) {
+    me->uOwner = (uint8_t)CB_U_UP;
     ControlBroker_dispatchSig(&me->hsm_, CONTROLBROKER_CLICKER_RESET_SIG);
 }
 
@@ -279,6 +291,31 @@ static CB_MouseTier ControlBroker_tierOf(uint8_t const mods) {
         return CB_MOUSE_TIER_FAST;
     } else {
         return CB_MOUSE_TIER_NORMAL;
+    }
+}
+
+// u is the drag release and, with ctrl, scroll-up. The verdict is taken once,
+// when the key goes down, and kept until it comes up: a press and its release
+// (and any repeat) must reach the same machine, or a scroll can outlive its
+// key. ctrl selects the scroll reading; alt and shift only set the cursor tier
+// and leave the release alone.
+static bool CB_Clicker_ownsU(CB_Clicker * const me, uint8_t const mods,
+                             bool const pressed) {
+    if (pressed) {
+        if (me->uOwner == (uint8_t)CB_U_UP) {
+            bool const ctrl = (mods & CB_MOD_CTRL) != 0U;
+            bool const held = (me->hsm_.curr
+                               == &ControlBroker_clickerLeftHeldState);
+
+            me->uOwner = (ctrl || !held) ? (uint8_t)CB_U_SCROLL
+                                         : (uint8_t)CB_U_CLICKER;
+        }
+        return me->uOwner == (uint8_t)CB_U_CLICKER;
+    } else {
+        bool const owns = (me->uOwner == (uint8_t)CB_U_CLICKER);
+
+        me->uOwner = (uint8_t)CB_U_UP;
+        return owns;
     }
 }
 
@@ -451,7 +488,8 @@ static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * cons
 // is derived from the key snapshot carried by the event, so the machines never
 // see a key code or a modifier: they only see what happened.
 static CB_MouseDecoded ControlBroker_decode(
-    ControlBrokerEvt const * const evt, uint8_t const pressed)
+    ControlBrokerEvt const * const evt, uint8_t const pressed,
+    uint8_t const mods, bool const uToClicker)
 {
     CB_MouseDecoded out;
     CB_MouseEvt ev;
@@ -461,9 +499,9 @@ static CB_MouseDecoded ControlBroker_decode(
     ev.a = 0U;
     ev.b = pressed;
 
-    out.mods = ControlBroker_modsOf(evt);
+    out.mods = mods;
 
-    bool const ctrl = ((out.mods & CB_MOD_CTRL) != 0U);
+    bool const ctrl = ((mods & CB_MOD_CTRL) != 0U);
 
     switch (key) {
         case BSP_KEY_H: {
@@ -505,10 +543,17 @@ static CB_MouseDecoded ControlBroker_decode(
             ev.b = ctrl ? (pressed ? 10U : 0U) : 0U;
             break;
         }
+        // u is the drag release while it is held; the owner for this press was
+        // decided before decode. ctrl keeps it on the scroll side.
         case BSP_KEY_U: {
-            ev.sig = CONTROLBROKER_CURSOR_SCROLL_SIG;
-            ev.a = CB_MOUSE_SCROLL_V;
-            ev.b = ctrl ? (uint8_t)(pressed ? 0xF6U : 0U) : 0U; // -10
+            if (uToClicker) {
+                ev.sig = CONTROLBROKER_CLICKER_KEY_SIG;
+                ev.a = (uint8_t)key;
+            } else {
+                ev.sig = CONTROLBROKER_CURSOR_SCROLL_SIG;
+                ev.a = CB_MOUSE_SCROLL_V;
+                ev.b = ctrl ? (uint8_t)(pressed ? 0xF6U : 0U) : 0U; // -10
+            }
             break;
         }
         case BSP_KEY_W: {
@@ -525,8 +570,8 @@ static CB_MouseDecoded ControlBroker_decode(
         }
 
         // The drag pair is plain: i presses the button and o releases it, no
-        // matter which modifiers are held. They deliberately take no part in
-        // the modifier-dependent bindings.
+        // matter which modifiers are held. u releases too unless ctrl turns it
+        // into scroll (see its own case above).
         case BSP_KEY_I:
         case BSP_KEY_O: {
             ev.sig = CONTROLBROKER_CLICKER_KEY_SIG;
@@ -559,7 +604,13 @@ static void ControlBroker_routeKey(ControlBroker * const ao,
                                    ControlBrokerEvt const * const evt,
                                    uint8_t const pressed)
 {
-    CB_MouseDecoded const decoded = ControlBroker_decode(evt, pressed);
+    uint8_t const mods = ControlBroker_modsOf(evt);
+    bool const uToClicker = (evt->code == (uint8_t)BSP_KEY_U)
+                            ? CB_Clicker_ownsU(&ao->clicker, mods,
+                                               pressed != 0U)
+                            : false;
+    CB_MouseDecoded const decoded = ControlBroker_decode(evt, pressed, mods,
+                                                         uToClicker);
     CB_MouseEvt const ev = decoded.ev;
 
     // The tier follows the held modifiers; it is part of the cursor model.
@@ -615,6 +666,10 @@ static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt con
 // active_hint
 static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
+
+    // Hint forwards every key to the draw side, so a u press/release cannot be
+    // paired from here; forget the verdict rather than replay a stale one.
+    ao->clicker.uOwner = (uint8_t)CB_U_UP;
 
     // Stop the cursor, but leave the clicker alone: a held button is exactly a
     // drag in progress, and the jump this mode performs is what extends it.
@@ -906,7 +961,10 @@ static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
                     case BSP_KEY_PERIOD: {
                         return _SM_TRAN(&ControlBroker_clickPeriodState);
                     }
-                    case BSP_KEY_O: {
+                    // o is the modifier-proof release; plain u releases as
+                    // well, while ctrl+u stays on the scroll side.
+                    case BSP_KEY_O:
+                    case BSP_KEY_U: {
                         return _SM_TRAN(&ControlBroker_clickerIdleState);
                     }
                     default: {
