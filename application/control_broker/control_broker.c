@@ -17,6 +17,7 @@
 
 DBC_MODULE_NAME("control_broker")
 
+//============================================================================
 // Event handed to the orthogonal machines: a signal plus a two-slot payload.
 // The router decodes one key event into these; the machines react to the
 // signal and never look at keys or modifiers.
@@ -45,7 +46,7 @@ typedef struct {
     SST_Task super;
     SM_Hsm hsm_;
 
-    SST_TimeEvt mouseMoveTick;
+    SST_TimeEvt mouseTimeEvt;
     CB_Mouse mouse;
 
     // Orthogonal machines: the tick lifecycle and the button pairing are
@@ -105,7 +106,7 @@ SM_HsmState SM_HSM_ROM ControlBroker_active_hint = {
     (SM_StateHandler)&ControlBroker_active_hint_         // handler
 };
 
-// Mouse::Cursor -- owns the tick lifecycle (idle / moving)
+// Mouse::Cursor -- owns the tick lifecycle (idle / moving) ------------------
 static SM_StatePtr ControlBroker_cursor_initial_(SM_Hsm * const me) SM_HSM_RETT;
 
 static SM_RetState ControlBroker_cursorIdle_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
@@ -128,7 +129,7 @@ SM_HsmState SM_HSM_ROM ControlBroker_cursorMovingState = {
     (SM_StateHandler)&ControlBroker_cursorMoving_
 };
 
-// Mouse::Clicker -- owns button pairing and the one-shot latch states
+// Mouse::Clicker -- owns button pairing and the one-shot latch states -------
 static SM_StatePtr ControlBroker_clicker_initial_(SM_Hsm * const me) SM_HSM_RETT;
 
 static SM_RetState ControlBroker_clickerIdle_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT;
@@ -320,7 +321,7 @@ void ControlBroker_ctor(void) {
                   (SST_Handler)&ControlBroker_init,
                   (SST_Handler)&ControlBroker_dispatch);
 
-    SST_TimeEvt_ctor(&ControlBroker_inst_.mouseMoveTick,
+    SST_TimeEvt_ctor(&ControlBroker_inst_.mouseTimeEvt,
                      CONTROLBROKER_TICK_SIG, AO_ControlBroker);
 }
 
@@ -390,7 +391,7 @@ static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT {
 
     ControlBroker_clickerReset(ao);
     ControlBroker_cursorIdle(ao);
-    (void)SST_TimeEvt_disarm(&ao->mouseMoveTick);
+    (void)SST_TimeEvt_disarm(&ao->mouseTimeEvt);
     printf("EXIT::ControlBroker_active\n");
 }
 static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
@@ -408,8 +409,9 @@ static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * cons
 // Decodes one key event into the signal the machines consume. The combination
 // is derived from the key snapshot carried by the event, so the machines never
 // see a key code or a modifier: they only see what happened.
-static CB_MouseDecoded ControlBroker_decode(ControlBrokerEvt const * const evt,
-                                           uint8_t const pressed) {
+static CB_MouseDecoded ControlBroker_decode(
+    ControlBrokerEvt const * const evt, uint8_t const pressed)
+{
     CB_MouseDecoded out;
     CB_MouseEvt ev;
     BSP_Key const key = (BSP_Key)evt->code;
@@ -506,7 +508,8 @@ static CB_MouseDecoded ControlBroker_decode(ControlBrokerEvt const * const evt,
 
 static void ControlBroker_routeKey(ControlBroker * const ao,
                                    ControlBrokerEvt const * const evt,
-                                   uint8_t const pressed) {
+                                   uint8_t const pressed)
+{
     CB_MouseDecoded const decoded = ControlBroker_decode(evt, pressed);
     CB_MouseEvt const ev = decoded.ev;
 
@@ -529,6 +532,7 @@ static void ControlBroker_routeKey(ControlBroker * const ao,
             : CONTROLBROKER_CURSOR_IDLE_SIG);
 }
 
+// active_freeMode
 static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
 
@@ -557,7 +561,7 @@ static SM_RetState ControlBroker_active_freeMode_(SM_Hsm * const me, SST_Evt con
     }
 }
 
-// active_hint ===============================================================
+// active_hint
 static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
 
@@ -568,14 +572,12 @@ static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT {
     (void)CB_Draw_hintEnter();
     printf("ENTRY::ControlBroker_hint\n");
 }
-
 static void ControlBroker_active_hint_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
 
     (void)CB_Draw_hintLeave();
     printf("EXIT::ControlBroker_hint\n");
 }
-
 static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
 
@@ -639,7 +641,7 @@ static void ControlBroker_cursorMoving_entry_(SM_Hsm * const me) SM_HSM_RETT {
     // The first trigger of the episode belongs to the entrance: without it a tap
     // that ends before the next tick would do nothing at all.
     CB_Mouse_kick(&ao->mouse);
-    (void)SST_TimeEvt_arm(&ao->mouseMoveTick, CONTROLBROKER_TICK_TICKS,
+    (void)SST_TimeEvt_arm(&ao->mouseTimeEvt, CONTROLBROKER_TICK_TICKS,
                           CONTROLBROKER_TICK_TICKS);
     printf("ENTRY::mouseCursorMoving\n");
 }
@@ -647,7 +649,7 @@ static void ControlBroker_cursorMoving_entry_(SM_Hsm * const me) SM_HSM_RETT {
 static void ControlBroker_cursorMoving_exit_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, cursorHsm_);
 
-    (void)SST_TimeEvt_disarm(&ao->mouseMoveTick);
+    (void)SST_TimeEvt_disarm(&ao->mouseTimeEvt);
     printf("EXIT::mouseCursorMoving\n");
 }
 

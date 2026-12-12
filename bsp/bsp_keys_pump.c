@@ -110,20 +110,6 @@ static bool KeyPump_checkIsOnSpy(KeysPump * const me) {
     return (me->isOnSpy == true);
 }
 
-// Written by whichever thread asks for the quit, read only by the pump thread.
-static volatile LONG KeysPump_quitRequested_;
-static DWORD KeysPump_pumpTid_;
-
-void KeysPump_requestQuit(void) {
-    BOOL posted;
-
-    DBC_REQUIRE(730, KeysPump_pumpTid_ != 0U);
-
-    (void)InterlockedExchange(&KeysPump_quitRequested_, 1L);
-    posted = PostThreadMessageW(KeysPump_pumpTid_, KEYSPUMP_WM_QUIT, 0U, 0U);
-    DBC_ASSERT(740, posted != 0);
-}
-
 static void KeysPump_postKeysDown2ControlBroker(KeysPump * const me,
     uint8_t keyCode,
     KeysPump_KeysCache const * const keyBuff)
@@ -181,6 +167,20 @@ static void KeysPump_pruneStale(KeysPump_KeysCache * const localCache) {
 }
 
 // IPub ======================================================================
+// Written by whichever thread asks for the quit, read only by the pump thread.
+static volatile LONG KeysPump_quitRequested_;
+static DWORD KeysPump_pumpTid_;
+
+void KeysPump_requestQuit(void) {
+    BOOL posted;
+
+    DBC_REQUIRE(730, KeysPump_pumpTid_ != 0U);
+
+    (void)InterlockedExchange(&KeysPump_quitRequested_, 1L);
+    posted = PostThreadMessageW(KeysPump_pumpTid_, KEYSPUMP_WM_QUIT, 0U, 0U);
+    DBC_ASSERT(740, posted != 0);
+}
+
 int16_t KeysPump_KeysCache_find(KeysPump_KeysCache const * const me,
                                 uint8_t targetVk)
 {
