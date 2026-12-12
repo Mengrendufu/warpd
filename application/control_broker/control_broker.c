@@ -195,8 +195,15 @@ SM_HsmState SM_HSM_ROM ControlBroker_clickPeriodState = {
 };
 
 // helpers ===================================================================
+// Synchronous dispatch inside this AO: the broker feeds its own regions itself,
+// the queue is only touched at the AO boundary. The event is a full CB_MouseEvt,
+// never a bare SST_Evt, because the region handlers downcast to it.
 static void ControlBroker_dispatchSig(SM_Hsm * const hsm, SST_Signal const sig) {
-    SST_Evt ev = SST_EVT_INITIALIZER(sig);
+    CB_MouseEvt ev;
+
+    ev.sig = sig;
+    ev.a = 0U;
+    ev.b = 0U;
     (void)SM_Hsm_dispatch_(hsm, &ev);
 }
 
@@ -205,12 +212,7 @@ static void CB_Cursor_idle(CB_Cursor * const me) {
 }
 
 static void CB_Clicker_reset(CB_Clicker * const me) {
-    CB_MouseEvt ev;
-
-    ev.sig = CONTROLBROKER_CLICKER_RESET_SIG;
-    ev.a = 0U;
-    ev.b = 0U;
-    (void)SM_Hsm_dispatch_(&me->hsm_, &ev);
+    ControlBroker_dispatchSig(&me->hsm_, CONTROLBROKER_CLICKER_RESET_SIG);
 }
 
 #define CB_MOD_SHIFT 0x01U
