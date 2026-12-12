@@ -506,14 +506,9 @@ static CB_MouseDecoded ControlBroker_decode(
             break;
         }
         case BSP_KEY_U: {
-            if (ctrl) {
-                ev.sig = CONTROLBROKER_CURSOR_SCROLL_SIG;
-                ev.a = CB_MOUSE_SCROLL_V;
-                ev.b = (uint8_t)(pressed ? 0xF6U : 0U); // -10
-            } else {
-                ev.sig = CONTROLBROKER_CLICKER_KEY_SIG;
-                ev.a = (uint8_t)key;
-            }
+            ev.sig = CONTROLBROKER_CURSOR_SCROLL_SIG;
+            ev.a = CB_MOUSE_SCROLL_V;
+            ev.b = ctrl ? (uint8_t)(pressed ? 0xF6U : 0U) : 0U; // -10
             break;
         }
         case BSP_KEY_W: {
@@ -529,12 +524,23 @@ static CB_MouseDecoded ControlBroker_decode(
             break;
         }
 
+        // The drag pair is plain: i presses the button and o releases it, no
+        // matter which modifiers are held. They deliberately take no part in
+        // the modifier-dependent bindings.
+        case BSP_KEY_I:
+        case BSP_KEY_O: {
+            ev.sig = CONTROLBROKER_CLICKER_KEY_SIG;
+            ev.a = (uint8_t)key;
+            break;
+        }
+
+        // The one-shot clicks below do carry the modifiers into the injected
+        // press/release pair (see CB_Mouse_click).
         case BSP_KEY_SEMICOLON:
         case BSP_KEY_QUOTE:
         case BSP_KEY_PERIOD:
         case BSP_KEY_BRACKET_LEFT:
-        case BSP_KEY_BRACKET_RIGHT:
-        case BSP_KEY_I: {
+        case BSP_KEY_BRACKET_RIGHT: {
             ev.sig = CONTROLBROKER_CLICKER_KEY_SIG;
             ev.a = (uint8_t)key;
             break;
@@ -900,7 +906,7 @@ static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
                     case BSP_KEY_PERIOD: {
                         return _SM_TRAN(&ControlBroker_clickPeriodState);
                     }
-                    case BSP_KEY_U: {
+                    case BSP_KEY_O: {
                         return _SM_TRAN(&ControlBroker_clickerIdleState);
                     }
                     default: {
