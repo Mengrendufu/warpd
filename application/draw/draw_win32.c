@@ -523,6 +523,20 @@ static void Draw_repaintAll(void) {
     }
 }
 
+// The overlay stays click-through (WS_EX_TRANSPARENT), so the taskbar keeps
+// receiving hover while hint mode is up and its preview flyout -- another
+// topmost window -- can be raised above the grid. Raise the grid back to the
+// top of the topmost band on every repaint; that is the one moment the mode
+// changed and the user is about to look at the new floor.
+static void Draw_raiseAll(void) {
+    size_t i;
+
+    for (i = 0; i < s_nScreens; ++i) {
+        (void)SetWindowPos(s_screens[i].wnd, HWND_TOPMOST, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 //............................................................................
 static LRESULT CALLBACK Draw_wndProc(HWND wnd, UINT msg, WPARAM wParam,
                                         LPARAM lParam) {
@@ -874,6 +888,9 @@ static DWORD WINAPI Draw_thread(void *arg) {
             }
             Draw_drain();
             Draw_repaintAll();
+            if (s_visible) {
+                Draw_raiseAll();
+            }
         } else if (r == (WAIT_OBJECT_0 + 1U)) {
             while (PeekMessageW(&msg, NULL, 0U, 0U, PM_REMOVE) != 0) {
                 (void)TranslateMessage(&msg);
