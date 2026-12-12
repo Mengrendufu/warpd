@@ -16,43 +16,52 @@ DBC_MODULE_NAME("draw")
 #define DRAW_MAX_HINTS 128U
 #define DRAW_QUEUE_LEN 64U
 
-// Two washes, one per cell parity: neighbours differ, so the boundary of a cell
-// is readable even where its separator line is only one pixel wide. Both stay
-// dark, so the desktop still shows through them.
-#define DRAW_TILE_A_R 12U
-#define DRAW_TILE_A_G 20U
-#define DRAW_TILE_A_B 48U
-#define DRAW_TILE_B_R 48U
-#define DRAW_TILE_B_G 24U
-#define DRAW_TILE_B_B 12U
+// Two washes, one per cell parity: neighbours differ, so a cell reads as a cell
+// even where the separator is one pixel wide. Mid-tone, so the same wash is a
+// tint on a light desktop and on a dark one; the desktop still shows through.
+#define DRAW_TILE_A_R 110U
+#define DRAW_TILE_A_G 135U
+#define DRAW_TILE_A_B 165U
+#define DRAW_TILE_B_R 165U
+#define DRAW_TILE_B_G 135U
+#define DRAW_TILE_B_B 110U
 
-#define DRAW_TILE_ALPHA_L1 22U     // under 10%: enough to tell a cell from its
-#define DRAW_TILE_ALPHA_L2 20U     // neighbour, never enough to hide the screen
-#define DRAW_TILE_ALPHA_L3 25U
+#define DRAW_TILE_ALPHA_L1 24U
+#define DRAW_TILE_ALPHA_L2 36U
+#define DRAW_TILE_ALPHA_L3 44U
 // The glyphs are drawn white and then tinted during the premultiply pass, so
 // the coverage comes from the luminance and the colour is decided here.
 #define DRAW_TEXT_R 255U
-#define DRAW_TEXT_G 206U
-#define DRAW_TEXT_B 92U
+#define DRAW_TEXT_G 210U
+#define DRAW_TEXT_B 96U
 #define DRAW_TEXT_LUMA_MIN 40U     // glyph pixels are this much brighter
-#define DRAW_TEXT_SHADOW_A 110U    // the dark rim that keeps text readable
-#define DRAW_TEXT_SHADOW_A_L1 40U
-// Priority is expressed by alpha alone: the floor you act on is 60%, the floor
-// it previews is 40%.
-#define DRAW_TEXT_ALPHA_L1 72U       // 72% transparent
-#define DRAW_TEXT_ALPHA_L2 125U      // 51% transparent
-#define DRAW_TEXT_ALPHA_L3 125U      // 51% transparent
-#define DRAW_TEXT_ALPHA_PREVIEW 56U  // 78% transparent
+#define DRAW_TEXT_SHADOW_A 200U    // the dark rim that carries light desktops
+#define DRAW_TEXT_SHADOW_PREVIEW 130U
+// Priority is expressed by alpha alone: the floor you act on is bright, the
+// floor it previews is faint. A dark rim around both keeps the shape readable
+// when the desktop behind them is white.
+#define DRAW_TEXT_ALPHA_L1 150U
+#define DRAW_TEXT_ALPHA_L2 220U
+#define DRAW_TEXT_ALPHA_L3 220U
+#define DRAW_TEXT_ALPHA_PREVIEW 120U
+#define DRAW_TEXT_RIM_L1 2         // big letters take a two-pixel rim
+#define DRAW_TEXT_RIM 1
 
-// The separators are cool, not white: the letters are amber, so a cyan graticule
-// never competes with them.
-#define DRAW_GRID_R 90U
-#define DRAW_GRID_G 175U
-#define DRAW_GRID_B 235U
-#define DRAW_GRID_ALPHA 60U        // 76% transparent
+// The separators alternate between a cool light line and a dark line, so every
+// internal boundary has one of each and stays visible on any desktop.
+#define DRAW_GRID_LIGHT_R 215U
+#define DRAW_GRID_LIGHT_G 235U
+#define DRAW_GRID_LIGHT_B 255U
+#define DRAW_GRID_DARK_R 12U
+#define DRAW_GRID_DARK_G 16U
+#define DRAW_GRID_DARK_B 24U
+#define DRAW_GRID_ALPHA 200U
 #define DRAW_GRID_W_L1 2           // level 1: big cells, a visible border
 #define DRAW_GRID_W_L2 1           // level 2: small cells, a hairline
-#define DRAW_SUBGRID_ALPHA 35U     // the preview lattice of the next level
+#define DRAW_SUBGRID_R 170U        // the preview lattice of the next level
+#define DRAW_SUBGRID_G 185U
+#define DRAW_SUBGRID_B 205U
+#define DRAW_SUBGRID_ALPHA 90U
 
 // The alphabet is the keyboard itself: three rows of ten, so the grid the user
 // sees on screen is the grid under their hands.
@@ -86,6 +95,7 @@ typedef struct {
     int y;
     int w;
     int h;
+    uint8_t parity;
     char label[4];
 } DrawHint;
 
@@ -233,70 +243,120 @@ static void Draw_strokeRect(uint32_t * const bits, int const stride,
 }
 
 
-// One character, centred in the cell and blended over whatever is already
-// there. The coverage is measured on a cleared scratch surface, because GDI
-// mixes the glyph into its destination and would otherwise destroy the pixels
-// the glyph has to be blended with.
+// One source-over blend into a premultiplied ARGB pixel.
+static void Draw_blendPixel(uint32_t * const dst, uint32_t const cr,
+                            uint32_t const cg, uint32_t const cb,
+                            uint32_t const a) {
+    if (a > 0U) {
+        uint32_t const inv = 255U - a;
+        uint32_t const d = *dst;
+        uint32_t const r = ((cr * a) / 255U) + (((d & 0xFFU) * inv) / 255U);
+        uint32_t const g = ((cg * a) / 255U)
+                           + ((((d >> 8) & 0xFFU) * inv) / 255U);
+        uint32_t const b = ((cb * a) / 255U)
+                           + ((((d >> 16) & 0xFFU) * inv) / 255U);
+        uint32_t const oa = a + ((((d >> 24) & 0xFFU) * inv) / 255U);
+
+        *dst = r | (g << 8) | (b << 16) | (oa << 24);
+    }
+}
+
+// One character, centred in the cell: a translucent fill inside its coverage and
+// an optional dark rim just outside it. The coverage is measured on a cleared
+// scratch surface, because GDI mixes the glyph into its destination and would
+// otherwise destroy the pixels it has to be blended with. The rim is built from
+// the same coverage and never drawn under the fill, so it stays an outline and
+// the desktop still reads through the letters.
 static void Draw_glyphOver(DrawScreen const * const scr, HFONT const font,
                            RECT const * const cell, char const c,
                            uint8_t const cr, uint8_t const cg,
-                           uint8_t const cb, uint8_t const scale, int const ox,
-                           int const oy) {
+                           uint8_t const cb, uint8_t const scale,
+                           uint8_t const rimAlpha, int const rim) {
+    static int const ox[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+    static int const oy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
     HGDIOBJ const oldFont = SelectObject(scr->scratchDc, font);
     SIZE sz;
     int left;
     int right;
     int top;
     int bottom;
+    int xLeft;
+    int xRight;
+    int xTop;
+    int xBottom;
+    int x;
     int y;
+    int k;
+    int r;
 
     (void)GetTextExtentPoint32A(scr->scratchDc, &c, 1, &sz);
 
-    left = Draw_clamp(cell->left + (((cell->right - cell->left) - (int)sz.cx) / 2)
-                      + ox, 0, scr->w);
+    left = Draw_clamp(cell->left + (((cell->right - cell->left) - (int)sz.cx) / 2),
+                      0, scr->w);
     right = Draw_clamp(left + (int)sz.cx, 0, scr->w);
-    top = Draw_clamp(cell->top + (((cell->bottom - cell->top) - (int)sz.cy) / 2)
-                     + oy, 0, scr->h);
+    top = Draw_clamp(cell->top + (((cell->bottom - cell->top) - (int)sz.cy) / 2),
+                     0, scr->h);
     bottom = Draw_clamp(top + (int)sz.cy, 0, scr->h);
+
+    xLeft = Draw_clamp(left - rim, 0, scr->w);
+    xRight = Draw_clamp(right + rim, 0, scr->w);
+    xTop = Draw_clamp(top - rim, 0, scr->h);
+    xBottom = Draw_clamp(bottom + rim, 0, scr->h);
 
     if ((right > left) && (bottom > top)) {
         int const tx = cell->left
-                       + (((cell->right - cell->left) - (int)sz.cx) / 2) + ox;
+                       + (((cell->right - cell->left) - (int)sz.cx) / 2);
         int const ty = cell->top
-                       + (((cell->bottom - cell->top) - (int)sz.cy) / 2) + oy;
+                       + (((cell->bottom - cell->top) - (int)sz.cy) / 2);
 
-        for (y = top; y < bottom; ++y) {
-            (void)memset(scr->scratchBits + ((size_t)y * (size_t)scr->w) + left,
-                         0, (size_t)(right - left) * sizeof(uint32_t));
+        // Clear the rim-wide margin too: the outline reads the coverage around
+        // a pixel and must see zero past the glyph, not an older label.
+        for (y = xTop; y < xBottom; ++y) {
+            (void)memset(scr->scratchBits + ((size_t)y * (size_t)scr->w) + xLeft,
+                         0, (size_t)(xRight - xLeft) * sizeof(uint32_t));
         }
 
         (void)TextOutA(scr->scratchDc, tx, ty, &c, 1);
 
-        for (y = top; y < bottom; ++y) {
+        for (y = xTop; y < xBottom; ++y) {
             uint32_t * const dst = scr->bits + ((size_t)y * (size_t)scr->w);
             uint32_t const * const cov =
                 scr->scratchBits + ((size_t)y * (size_t)scr->w);
-            int x;
 
-            for (x = left; x < right; ++x) {
+            for (x = xLeft; x < xRight; ++x) {
                 uint32_t const c0 = cov[x] & 0xFFU;
 
                 if (c0 > (uint32_t)DRAW_TEXT_LUMA_MIN) {
-                    uint32_t const a = (c0 * (uint32_t)scale) / 255U;
+                    // Inside the glyph: the fill is the only layer, so the
+                    // desktop stays visible through it.
+                    Draw_blendPixel(&dst[x], cr, cg, cb,
+                                    (c0 * (uint32_t)scale) / 255U);
+                } else if (rim > 0) {
+                    // Outside the glyph: take the brightest coverage within the
+                    // rim. The fill is not underneath, so this is an outline.
+                    uint32_t outline = 0U;
 
-                    if (a > 0U) {
-                        uint32_t const inv = 255U - a;
-                        uint32_t const d = dst[x];
-                        uint32_t const r = (((uint32_t)cr * a) / 255U)
-                                           + (((d & 0xFFU) * inv) / 255U);
-                        uint32_t const g = (((uint32_t)cg * a) / 255U)
-                                           + ((((d >> 8) & 0xFFU) * inv) / 255U);
-                        uint32_t const b = (((uint32_t)cb * a) / 255U)
-                                           + ((((d >> 16) & 0xFFU) * inv) / 255U);
-                        uint32_t const oa = a
-                                            + ((((d >> 24) & 0xFFU) * inv) / 255U);
+                    for (r = 1; r <= rim; ++r) {
+                        for (k = 0; k < 8; ++k) {
+                            int const nx = x + (ox[k] * r);
+                            int const ny = y + (oy[k] * r);
 
-                        dst[x] = r | (g << 8) | (b << 16) | (oa << 24);
+                            if ((nx >= xLeft) && (nx < xRight) &&
+                                (ny >= xTop) && (ny < xBottom)) {
+                                uint32_t const nv =
+                                    scr->scratchBits[(size_t)ny * (size_t)scr->w
+                                                     + (size_t)nx] & 0xFFU;
+
+                                if (nv > outline) {
+                                    outline = nv;
+                                }
+                            }
+                        }
+                    }
+
+                    if (outline > (uint32_t)DRAW_TEXT_LUMA_MIN) {
+                        Draw_blendPixel(&dst[x], 0U, 0U, 0U,
+                                        (outline * (uint32_t)rimAlpha) / 255U);
                     }
                 }
             }
@@ -353,7 +413,8 @@ static void Draw_previewLevel2(DrawScreen const * const scr,
             Draw_glyphOver(scr, s_fontSmall, &r, Draw_level2Key(col, row),
                            (uint8_t)DRAW_TEXT_R, (uint8_t)DRAW_TEXT_G,
                            (uint8_t)DRAW_TEXT_B,
-                           (uint8_t)DRAW_TEXT_ALPHA_PREVIEW, 0, 0);
+                           (uint8_t)DRAW_TEXT_ALPHA_PREVIEW,
+                           (uint8_t)DRAW_TEXT_SHADOW_PREVIEW, DRAW_TEXT_RIM);
         }
     }
 }
@@ -414,16 +475,22 @@ static void Draw_present(DrawScreen const * const scr) {
 static void Draw_paintScreen(DrawScreen const * const scr) {
     uint8_t alpha;
     uint8_t textAlpha;
+    uint8_t shadowAlpha;
+    int rim;
     HFONT font;
     uint32_t pxA;
     uint32_t pxB;
-    uint32_t const gridPx = Draw_pixel((uint8_t)DRAW_GRID_R,
-                                       (uint8_t)DRAW_GRID_G,
-                                       (uint8_t)DRAW_GRID_B,
-                                       (uint8_t)DRAW_GRID_ALPHA);
-    uint32_t const subPx = Draw_pixel((uint8_t)DRAW_GRID_R,
-                                      (uint8_t)DRAW_GRID_G,
-                                      (uint8_t)DRAW_GRID_B,
+    uint32_t const gridLightPx = Draw_pixel((uint8_t)DRAW_GRID_LIGHT_R,
+                                            (uint8_t)DRAW_GRID_LIGHT_G,
+                                            (uint8_t)DRAW_GRID_LIGHT_B,
+                                            (uint8_t)DRAW_GRID_ALPHA);
+    uint32_t const gridDarkPx = Draw_pixel((uint8_t)DRAW_GRID_DARK_R,
+                                           (uint8_t)DRAW_GRID_DARK_G,
+                                           (uint8_t)DRAW_GRID_DARK_B,
+                                           (uint8_t)DRAW_GRID_ALPHA);
+    uint32_t const subPx = Draw_pixel((uint8_t)DRAW_SUBGRID_R,
+                                      (uint8_t)DRAW_SUBGRID_G,
+                                      (uint8_t)DRAW_SUBGRID_B,
                                       (uint8_t)DRAW_SUBGRID_ALPHA);
     size_t i;
 
@@ -436,24 +503,32 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
         case DRAW_PHASE_LEVEL1: {
             alpha = (uint8_t)DRAW_TILE_ALPHA_L1;
             textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L1;
+            shadowAlpha = (uint8_t)DRAW_TEXT_SHADOW_A;
+            rim = DRAW_TEXT_RIM_L1;
             font = s_fontLarge;
             break;
         }
         case DRAW_PHASE_LEVEL2: {
             alpha = (uint8_t)DRAW_TILE_ALPHA_L2;
             textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L2;
+            shadowAlpha = (uint8_t)DRAW_TEXT_SHADOW_A;
+            rim = DRAW_TEXT_RIM;
             font = s_fontSmall;
             break;
         }
         case DRAW_PHASE_LEVEL3: {
             alpha = (uint8_t)DRAW_TILE_ALPHA_L3;
             textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L3;
+            shadowAlpha = (uint8_t)DRAW_TEXT_SHADOW_A;
+            rim = DRAW_TEXT_RIM;
             font = s_fontTiny;
             break;
         }
         default: {
             alpha = (uint8_t)DRAW_TILE_ALPHA_L1;
             textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L1;
+            shadowAlpha = (uint8_t)DRAW_TEXT_SHADOW_A;
+            rim = DRAW_TEXT_RIM;
             font = s_fontSmall;
             break;
         }
@@ -466,7 +541,9 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
 
     for (i = 0U; (s_state != DRAW_PHASE_HIDDEN) && (i < s_nHints); ++i) {
         DrawHint const * const hint = &s_hints[i];
-        int const rim = (s_state == DRAW_PHASE_LEVEL1) ? 2 : 1;
+        uint32_t const tilePx = (hint->parity != 0U) ? pxB : pxA;
+        uint32_t const gridPx = (hint->parity != 0U) ? gridDarkPx
+                                                     : gridLightPx;
         RECT r;
 
         r.left = hint->x - scr->x;
@@ -479,8 +556,7 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
             continue; // not on this screen
         }
 
-        Draw_fillTile(scr->bits, scr->w, scr->w, scr->h, &r,
-                      ((i & 1U) != 0U) ? pxB : pxA);
+        Draw_fillTile(scr->bits, scr->w, scr->w, scr->h, &r, tilePx);
 
         if (s_state == DRAW_PHASE_LEVEL1) {
             // The second floor goes underneath: the big glyph covers only its own
@@ -493,23 +569,9 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
                                                        : DRAW_GRID_W_L2,
                         gridPx);
 
-        {
-            int const dx[4] = { -rim, rim, -rim, rim };
-            int const dy[4] = { -rim, -rim, rim, rim };
-            uint8_t const shadowAlpha =
-                (s_state == DRAW_PHASE_LEVEL1) ? (uint8_t)DRAW_TEXT_SHADOW_A_L1
-                                               : (uint8_t)DRAW_TEXT_SHADOW_A;
-            int k;
-
-            for (k = 0; k < 4; ++k) {
-                Draw_glyphOver(scr, font, &r, hint->label[0], 0U, 0U, 0U,
-                               shadowAlpha, dx[k], dy[k]);
-            }
-        }
-
         Draw_glyphOver(scr, font, &r, hint->label[0], (uint8_t)DRAW_TEXT_R,
                        (uint8_t)DRAW_TEXT_G, (uint8_t)DRAW_TEXT_B, textAlpha,
-                       0, 0);
+                       shadowAlpha, rim);
     }
 
     Draw_present(scr);
@@ -637,7 +699,7 @@ static BOOL CALLBACK Draw_addScreen(HMONITOR mon, HDC hdc, LPRECT rect,
 
 //============================================================================
 static void Draw_addHint(int const x, int const y, int const w, int const h,
-                         char const c) {
+                         char const c, uint8_t const parity) {
     DrawHint * hint;
 
     DBC_ASSERT(200, s_nHints < DRAW_MAX_HINTS);
@@ -647,6 +709,7 @@ static void Draw_addHint(int const x, int const y, int const w, int const h,
     hint->y = y;
     hint->w = w;
     hint->h = h;
+    hint->parity = parity;
     hint->label[0] = c;
     hint->label[1] = '\0';
 
@@ -672,7 +735,8 @@ static void Draw_buildLevel1(void) {
             int const x0 = vx + (((int)col * vw) / (int)DRAW_KEY_COLS);
             int const x1 = vx + ((((int)col + 1) * vw) / (int)DRAW_KEY_COLS);
 
-            Draw_addHint(x0, y0, x1 - x0, y1 - y0, s_keys[row][col]);
+            Draw_addHint(x0, y0, x1 - x0, y1 - y0, s_keys[row][col],
+                         (uint8_t)((row + col) & 1U));
         }
     }
 }
@@ -693,7 +757,8 @@ static void Draw_buildLevel3(int const x, int const y, int const w,
             int const x0 = x + (((int)col * w) / (int)DRAW_LEVEL3_GRID);
             int const x1 = x + ((((int)col + 1) * w) / (int)DRAW_LEVEL3_GRID);
 
-            Draw_addHint(x0, y0, x1 - x0, y1 - y0, s_corner[row][col]);
+            Draw_addHint(x0, y0, x1 - x0, y1 - y0, s_corner[row][col],
+                         (uint8_t)((row + col) & 1U));
         }
     }
 }
@@ -715,7 +780,8 @@ static void Draw_buildLevel2(int const x, int const y,
             int const x0 = x + (((int)col * w) / (int)DRAW_KEY_ROWS);
             int const x1 = x + ((((int)col + 1) * w) / (int)DRAW_KEY_ROWS);
 
-            Draw_addHint(x0, y0, x1 - x0, y1 - y0, Draw_level2Key(col, row));
+            Draw_addHint(x0, y0, x1 - x0, y1 - y0, Draw_level2Key(col, row),
+                         (uint8_t)((row + col) & 1U));
         }
     }
 }
