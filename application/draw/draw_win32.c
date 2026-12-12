@@ -39,6 +39,15 @@ DBC_MODULE_NAME("draw")
 #define DRAW_KEY_ROWS 3U
 #define DRAW_KEY_COLS 10U
 
+// Level 3 is the corner of that same keyboard: nine keys, three by three.
+#define DRAW_LEVEL3_GRID 3U
+
+static char const s_corner[DRAW_LEVEL3_GRID][DRAW_LEVEL3_GRID] = {
+    { 'q', 'w', 'e' },
+    { 'a', 's', 'd' },
+    { 'z', 'x', 'c' }
+};
+
 static char const s_keys[DRAW_KEY_ROWS][DRAW_KEY_COLS] = {
     { 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p' },
     { 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';' },
@@ -56,7 +65,8 @@ typedef struct {
 typedef enum {
     DRAW_PHASE_HIDDEN = 0,
     DRAW_PHASE_LEVEL1,
-    DRAW_PHASE_LEVEL2
+    DRAW_PHASE_LEVEL2,
+    DRAW_PHASE_LEVEL3
 } DrawPhase;
 
 typedef enum {
@@ -110,6 +120,7 @@ static uint16_t s_nHints;
 
 static HFONT s_fontLarge;   // one label filling a level-1 cell
 static HFONT s_fontSmall;   // one label filling a level-2 cell
+static HFONT s_fontTiny;    // one label filling a level-3 cell
 
 //============================================================================
 // ShowWindow invalidates the window, so only touch it when visibility really
@@ -193,58 +204,83 @@ static void Draw_alphaFromLuma(uint32_t * const bits, int const stride,
                                uint8_t const cg, uint8_t const cb,
                                uint8_t const scale);
 
-// One level-1 cell's preview of the next level: the same 3x10 divisions
-// Draw_buildLevel2 uses, plus the characters that will be on those cells.
-static void Draw_previewCell(DrawScreen const * const scr,
-                             RECT const * const cell, uint32_t const px) {
+static void Draw_strokeLattice(DrawScreen const * const scr,
+                               RECT const * const cell, uint8_t const cols,
+                               uint8_t const rows, uint32_t const px) {
     int const w = cell->right - cell->left;
     int const h = cell->bottom - cell->top;
-    uint8_t row;
-    uint8_t col;
     int k;
 
-    for (k = 1; k < (int)DRAW_KEY_ROWS; ++k) {
-        int const x = cell->left + ((w * k) / (int)DRAW_KEY_ROWS);
+    for (k = 1; k < (int)cols; ++k) {
+        int const x = cell->left + ((w * k) / (int)cols);
         int y;
 
         for (y = cell->top; y < cell->bottom; ++y) {
             Draw_span(scr->bits, scr->w, scr->w, scr->h, y, x, x + 1, px);
         }
     }
-    for (k = 1; k < (int)DRAW_KEY_COLS; ++k) {
-        int const y = cell->top + ((h * k) / (int)DRAW_KEY_COLS);
+    for (k = 1; k < (int)rows; ++k) {
+        int const y = cell->top + ((h * k) / (int)rows);
 
         Draw_span(scr->bits, scr->w, scr->w, scr->h, y, cell->left, cell->right,
                   px);
     }
+}
+
+// One character, centred in the cell, tinted and scaled; no rim, the previews
+// are meant to stay in the background.
+static void Draw_charCentred(DrawScreen const * const scr,
+                             RECT const * const cell, char const c,
+                             uint8_t const scale) {
+    SIZE sz;
+    RECT tr;
+
+    (void)GetTextExtentPoint32A(scr->memDc, &c, 1, &sz);
+
+    tr.left = cell->left + (((cell->right - cell->left) - (int)sz.cx) / 2);
+    tr.top = cell->top + (((cell->bottom - cell->top) - (int)sz.cy) / 2);
+    tr.right = tr.left + (int)sz.cx;
+    tr.bottom = tr.top + (int)sz.cy;
+
+    (void)TextOutA(scr->memDc, tr.left, tr.top, &c, 1);
+    Draw_alphaFromLuma(scr->bits, scr->w, scr->w, scr->h, &tr,
+                       (uint8_t)DRAW_TEXT_R, (uint8_t)DRAW_TEXT_G,
+                       (uint8_t)DRAW_TEXT_B, scale);
+}
+
+// A level-1 cell previews the second floor: the same 3x10 divisions the build
+// uses, plus the characters those cells will carry.
+static void Draw_previewLevel2(DrawScreen const * const scr,
+                               RECT const * const cell, uint32_t const px) {
+    int const w = cell->right - cell->left;
+    int const h = cell->bottom - cell->top;
+    uint8_t row;
+    uint8_t col;
+
+    Draw_strokeLattice(scr, cell, (uint8_t)DRAW_KEY_ROWS,
+                       (uint8_t)DRAW_KEY_COLS, px);
 
     for (row = 0U; row < DRAW_KEY_COLS; ++row) {
-        int const top = cell->top + (((int)row * h) / (int)DRAW_KEY_COLS);
-        int const bottom = cell->top + ((((int)row + 1) * h)
-                                        / (int)DRAW_KEY_COLS);
-
         for (col = 0U; col < DRAW_KEY_ROWS; ++col) {
-            int const left = cell->left + (((int)col * w) / (int)DRAW_KEY_ROWS);
-            int const right = cell->left + ((((int)col + 1) * w)
-                                            / (int)DRAW_KEY_ROWS);
-            char const label = s_keys[col][row];
-            RECT tr;
-            SIZE sz;
+            RECT r;
 
-            (void)GetTextExtentPoint32A(scr->memDc, &label, 1, &sz);
+            r.left = cell->left + (((int)col * w) / (int)DRAW_KEY_ROWS);
+            r.right = cell->left + ((((int)col + 1) * w) / (int)DRAW_KEY_ROWS);
+            r.top = cell->top + (((int)row * h) / (int)DRAW_KEY_COLS);
+            r.bottom = cell->top + ((((int)row + 1) * h) / (int)DRAW_KEY_COLS);
 
-            tr.left = left + (((right - left) - (int)sz.cx) / 2);
-            tr.top = top + (((bottom - top) - (int)sz.cy) / 2);
-            tr.right = tr.left + (int)sz.cx;
-            tr.bottom = tr.top + (int)sz.cy;
-
-            (void)TextOutA(scr->memDc, tr.left, tr.top, &label, 1);
-            Draw_alphaFromLuma(scr->bits, scr->w, scr->w, scr->h, &tr,
-                               (uint8_t)DRAW_TEXT_R, (uint8_t)DRAW_TEXT_G,
-                               (uint8_t)DRAW_TEXT_B,
-                               (uint8_t)DRAW_SUBTEXT_ALPHA);
+            Draw_charCentred(scr, &r, s_keys[col][row],
+                             (uint8_t)DRAW_SUBTEXT_ALPHA);
         }
     }
+}
+
+// A level-2 cell previews the third floor. Nine cells inside a 64x36 cell leave
+// no room for digits, so only the lattice is shown.
+static void Draw_previewLevel3(DrawScreen const * const scr,
+                               RECT const * const cell, uint32_t const px) {
+    Draw_strokeLattice(scr, cell, (uint8_t)DRAW_LEVEL3_GRID,
+                       (uint8_t)DRAW_LEVEL3_GRID, px);
 }
 
 // Fills a clipped rectangle one scanline at a time: a level-1 tile is a big
@@ -374,9 +410,11 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
         Draw_fillTile(scr->bits, scr->w, scr->w, scr->h, &r, px);
 
         if (s_state == DRAW_PHASE_LEVEL1) {
-            // Every cell previews the next level: lattice and characters, both
+            // Every cell previews the next floor: lattice and characters, both
             // faint, so the two floors stay distinguishable at a glance.
-            Draw_previewCell(scr, &r, subPx);
+            Draw_previewLevel2(scr, &r, subPx);
+        } else if (s_state == DRAW_PHASE_LEVEL2) {
+            Draw_previewLevel3(scr, &r, subPx);
         }
 
         Draw_strokeRect(scr->bits, scr->w, scr->w, scr->h, &r,
@@ -386,6 +424,8 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
 
         if (s_state == DRAW_PHASE_LEVEL1) {
             (void)SelectObject(scr->memDc, s_fontLarge);
+        } else if (s_state == DRAW_PHASE_LEVEL3) {
+            (void)SelectObject(scr->memDc, s_fontTiny);
         }
 
         len = (int)strlen(hint->label);
@@ -557,6 +597,26 @@ static void Draw_buildLevel1(void) {
 }
 
 // Single-character grid around the cell picked on level 1.
+static void Draw_buildLevel3(int const x, int const y, int const w,
+                             int const h) {
+    uint8_t row;
+    uint8_t col;
+
+    s_nHints = 0U;
+
+    for (row = 0U; row < DRAW_LEVEL3_GRID; ++row) {
+        int const y0 = y + (((int)row * h) / (int)DRAW_LEVEL3_GRID);
+        int const y1 = y + ((((int)row + 1) * h) / (int)DRAW_LEVEL3_GRID);
+
+        for (col = 0U; col < DRAW_LEVEL3_GRID; ++col) {
+            int const x0 = x + (((int)col * w) / (int)DRAW_LEVEL3_GRID);
+            int const x1 = x + ((((int)col + 1) * w) / (int)DRAW_LEVEL3_GRID);
+
+            Draw_addHint(x0, y0, x1 - x0, y1 - y0, s_corner[row][col]);
+        }
+    }
+}
+
 static void Draw_buildLevel2(int const x, int const y,
                             int const w, int const h) {
     uint8_t row;
@@ -647,22 +707,35 @@ static void Draw_doKey(uint8_t const keyCode, uint8_t const pressed) {
             continue;
         }
 
-        if (s_state == DRAW_PHASE_LEVEL1) {
-            DrawHint const cell = s_hints[i];
+        switch (s_state) {
+            case DRAW_PHASE_LEVEL1: {
+                DrawHint const cell = s_hints[i];
 
-            // Refine inside the picked cell; the rebuild overwrites s_hints, so
-            // the cell is copied out first.
-            Draw_buildLevel2(cell.x, cell.y, cell.w, cell.h);
-            s_state = DRAW_PHASE_LEVEL2;
-            return;
+                // Refine inside the picked cell; the rebuild overwrites s_hints,
+                // so the cell is copied out first.
+                Draw_buildLevel2(cell.x, cell.y, cell.w, cell.h);
+                s_state = DRAW_PHASE_LEVEL2;
+                return;
+            }
+            case DRAW_PHASE_LEVEL2: {
+                DrawHint const cell = s_hints[i];
+
+                Draw_buildLevel3(cell.x, cell.y, cell.w, cell.h);
+                s_state = DRAW_PHASE_LEVEL3;
+                return;
+            }
+            case DRAW_PHASE_LEVEL3: {
+                // This is the final point.
+                BSP_mouseMoveTo(s_hints[i].x + (s_hints[i].w / 2),
+                                s_hints[i].y + (s_hints[i].h / 2));
+                Draw_doLeave();
+                Draw_reportDone();
+                return;
+            }
+            default: {
+                return;
+            }
         }
-
-        // Level 2: this is the final point.
-        BSP_mouseMoveTo(s_hints[i].x + (s_hints[i].w / 2),
-                        s_hints[i].y + (s_hints[i].h / 2));
-        Draw_doLeave();
-        Draw_reportDone();
-        return;
     }
 }
 
@@ -780,6 +853,11 @@ bool Draw_start(void) {
                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
                               DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
     DBC_ASSERT(196, s_fontSmall != NULL);
+    s_fontTiny = CreateFontA(-12, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                             DEFAULT_CHARSET, OUT_TT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                             DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+    DBC_ASSERT(197, s_fontTiny != NULL);
 
     s_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     DBC_ASSERT(170, s_wake != NULL);
@@ -803,6 +881,7 @@ void Draw_stop(void) {
     (void)CloseHandle(s_wake);
     (void)DeleteObject(s_fontLarge);
     (void)DeleteObject(s_fontSmall);
+    (void)DeleteObject(s_fontTiny);
     DeleteCriticalSection(&s_lock);
 }
 
