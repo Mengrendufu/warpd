@@ -16,23 +16,43 @@ DBC_MODULE_NAME("draw")
 #define DRAW_MAX_HINTS 128U
 #define DRAW_QUEUE_LEN 64U
 
-#define DRAW_TILE_RGB 16U          // near black, so the desktop still reads
-#define DRAW_TILE_ALPHA_L1 55U     // level 1: a hint overlay you can see through
-#define DRAW_TILE_ALPHA_L2 110U    // level 2: the picked cell is denser
+// Two washes, one per cell parity: neighbours differ, so the boundary of a cell
+// is readable even where its separator line is only one pixel wide. Both stay
+// dark, so the desktop still shows through them.
+#define DRAW_TILE_A_R 12U
+#define DRAW_TILE_A_G 20U
+#define DRAW_TILE_A_B 48U
+#define DRAW_TILE_B_R 48U
+#define DRAW_TILE_B_G 24U
+#define DRAW_TILE_B_B 12U
+
+#define DRAW_TILE_ALPHA_L1 22U     // under 10%: enough to tell a cell from its
+#define DRAW_TILE_ALPHA_L2 20U     // neighbour, never enough to hide the screen
+#define DRAW_TILE_ALPHA_L3 25U
 // The glyphs are drawn white and then tinted during the premultiply pass, so
 // the coverage comes from the luminance and the colour is decided here.
 #define DRAW_TEXT_R 255U
 #define DRAW_TEXT_G 206U
 #define DRAW_TEXT_B 92U
 #define DRAW_TEXT_LUMA_MIN 40U     // glyph pixels are this much brighter
-#define DRAW_TEXT_SHADOW_A 200U    // the dark rim that keeps text readable
+#define DRAW_TEXT_SHADOW_A 110U    // the dark rim that keeps text readable
+#define DRAW_TEXT_SHADOW_A_L1 40U
+// Priority is expressed by alpha alone: the floor you act on is 60%, the floor
+// it previews is 40%.
+#define DRAW_TEXT_ALPHA_L1 72U       // 72% transparent
+#define DRAW_TEXT_ALPHA_L2 125U      // 51% transparent
+#define DRAW_TEXT_ALPHA_L3 125U      // 51% transparent
+#define DRAW_TEXT_ALPHA_PREVIEW 56U  // 78% transparent
 
-#define DRAW_GRID_RGB 205U         // the separators: light grey, still see-through
-#define DRAW_GRID_ALPHA 175U
+// The separators are cool, not white: the letters are amber, so a cyan graticule
+// never competes with them.
+#define DRAW_GRID_R 90U
+#define DRAW_GRID_G 175U
+#define DRAW_GRID_B 235U
+#define DRAW_GRID_ALPHA 60U        // 76% transparent
 #define DRAW_GRID_W_L1 2           // level 1: big cells, a visible border
 #define DRAW_GRID_W_L2 1           // level 2: small cells, a hairline
-#define DRAW_SUBGRID_ALPHA 60U     // the preview lattice of the next level
-#define DRAW_SUBTEXT_ALPHA 90U     // the preview characters of the next level
+#define DRAW_SUBGRID_ALPHA 35U     // the preview lattice of the next level
 
 // The alphabet is the keyboard itself: three rows of ten, so the grid the user
 // sees on screen is the grid under their hands.
@@ -53,6 +73,13 @@ static char const s_keys[DRAW_KEY_ROWS][DRAW_KEY_COLS] = {
     { 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';' },
     { 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/' }
 };
+
+// Level 2 lays the keyboard on its side with the bottom row first, so the
+// columns read zxcv | asdf | qwerty from left to right: after the rotation the
+// hand still moves left to right over the same fingers.
+static char Draw_level2Key(uint8_t const col, uint8_t const row) {
+    return s_keys[(uint8_t)(((uint8_t)DRAW_KEY_ROWS - 1U) - col)][row];
+}
 
 typedef struct {
     int x;
@@ -88,6 +115,10 @@ typedef struct {
     HBITMAP bmp;
     HBITMAP oldBmp;
     uint32_t * bits; // 32bpp top-down, premultiplied ARGB
+    HDC scratchDc;  // glyph coverage is measured here, never on the screen
+    HBITMAP scratchBmp;
+    HBITMAP scratchOldBmp;
+    uint32_t * scratchBits;
     int x;
     int y;
     int w;
@@ -139,10 +170,13 @@ static void Draw_setVisible(bool const show) {
 }
 
 // One premultiplied pixel of a given grey at the given alpha.
-static uint32_t Draw_pixel(uint8_t const rgb, uint8_t const alpha) {
-    uint32_t const v = ((uint32_t)rgb * (uint32_t)alpha) / 255U;
+static uint32_t Draw_pixel(uint8_t const r, uint8_t const g, uint8_t const b,
+                           uint8_t const alpha) {
+    uint32_t const pr = ((uint32_t)r * (uint32_t)alpha) / 255U;
+    uint32_t const pg = ((uint32_t)g * (uint32_t)alpha) / 255U;
+    uint32_t const pb = ((uint32_t)b * (uint32_t)alpha) / 255U;
 
-    return v | (v << 8) | (v << 16) | ((uint32_t)alpha << 24);
+    return pr | (pg << 8) | (pb << 16) | ((uint32_t)alpha << 24);
 }
 
 static int Draw_clamp(int const v, int const lo, int const hi) {
@@ -198,11 +232,79 @@ static void Draw_strokeRect(uint32_t * const bits, int const stride,
     }
 }
 
-static void Draw_alphaFromLuma(uint32_t * const bits, int const stride,
-                               int const scrW, int const scrH,
-                               RECT const * const r, uint8_t const cr,
-                               uint8_t const cg, uint8_t const cb,
-                               uint8_t const scale);
+
+// One character, centred in the cell and blended over whatever is already
+// there. The coverage is measured on a cleared scratch surface, because GDI
+// mixes the glyph into its destination and would otherwise destroy the pixels
+// the glyph has to be blended with.
+static void Draw_glyphOver(DrawScreen const * const scr, HFONT const font,
+                           RECT const * const cell, char const c,
+                           uint8_t const cr, uint8_t const cg,
+                           uint8_t const cb, uint8_t const scale, int const ox,
+                           int const oy) {
+    HGDIOBJ const oldFont = SelectObject(scr->scratchDc, font);
+    SIZE sz;
+    int left;
+    int right;
+    int top;
+    int bottom;
+    int y;
+
+    (void)GetTextExtentPoint32A(scr->scratchDc, &c, 1, &sz);
+
+    left = Draw_clamp(cell->left + (((cell->right - cell->left) - (int)sz.cx) / 2)
+                      + ox, 0, scr->w);
+    right = Draw_clamp(left + (int)sz.cx, 0, scr->w);
+    top = Draw_clamp(cell->top + (((cell->bottom - cell->top) - (int)sz.cy) / 2)
+                     + oy, 0, scr->h);
+    bottom = Draw_clamp(top + (int)sz.cy, 0, scr->h);
+
+    if ((right > left) && (bottom > top)) {
+        int const tx = cell->left
+                       + (((cell->right - cell->left) - (int)sz.cx) / 2) + ox;
+        int const ty = cell->top
+                       + (((cell->bottom - cell->top) - (int)sz.cy) / 2) + oy;
+
+        for (y = top; y < bottom; ++y) {
+            (void)memset(scr->scratchBits + ((size_t)y * (size_t)scr->w) + left,
+                         0, (size_t)(right - left) * sizeof(uint32_t));
+        }
+
+        (void)TextOutA(scr->scratchDc, tx, ty, &c, 1);
+
+        for (y = top; y < bottom; ++y) {
+            uint32_t * const dst = scr->bits + ((size_t)y * (size_t)scr->w);
+            uint32_t const * const cov =
+                scr->scratchBits + ((size_t)y * (size_t)scr->w);
+            int x;
+
+            for (x = left; x < right; ++x) {
+                uint32_t const c0 = cov[x] & 0xFFU;
+
+                if (c0 > (uint32_t)DRAW_TEXT_LUMA_MIN) {
+                    uint32_t const a = (c0 * (uint32_t)scale) / 255U;
+
+                    if (a > 0U) {
+                        uint32_t const inv = 255U - a;
+                        uint32_t const d = dst[x];
+                        uint32_t const r = (((uint32_t)cr * a) / 255U)
+                                           + (((d & 0xFFU) * inv) / 255U);
+                        uint32_t const g = (((uint32_t)cg * a) / 255U)
+                                           + ((((d >> 8) & 0xFFU) * inv) / 255U);
+                        uint32_t const b = (((uint32_t)cb * a) / 255U)
+                                           + ((((d >> 16) & 0xFFU) * inv) / 255U);
+                        uint32_t const oa = a
+                                            + ((((d >> 24) & 0xFFU) * inv) / 255U);
+
+                        dst[x] = r | (g << 8) | (b << 16) | (oa << 24);
+                    }
+                }
+            }
+        }
+    }
+
+    (void)SelectObject(scr->scratchDc, oldFont);
+}
 
 static void Draw_strokeLattice(DrawScreen const * const scr,
                                RECT const * const cell, uint8_t const cols,
@@ -227,27 +329,6 @@ static void Draw_strokeLattice(DrawScreen const * const scr,
     }
 }
 
-// One character, centred in the cell, tinted and scaled; no rim, the previews
-// are meant to stay in the background.
-static void Draw_charCentred(DrawScreen const * const scr,
-                             RECT const * const cell, char const c,
-                             uint8_t const scale) {
-    SIZE sz;
-    RECT tr;
-
-    (void)GetTextExtentPoint32A(scr->memDc, &c, 1, &sz);
-
-    tr.left = cell->left + (((cell->right - cell->left) - (int)sz.cx) / 2);
-    tr.top = cell->top + (((cell->bottom - cell->top) - (int)sz.cy) / 2);
-    tr.right = tr.left + (int)sz.cx;
-    tr.bottom = tr.top + (int)sz.cy;
-
-    (void)TextOutA(scr->memDc, tr.left, tr.top, &c, 1);
-    Draw_alphaFromLuma(scr->bits, scr->w, scr->w, scr->h, &tr,
-                       (uint8_t)DRAW_TEXT_R, (uint8_t)DRAW_TEXT_G,
-                       (uint8_t)DRAW_TEXT_B, scale);
-}
-
 // A level-1 cell previews the second floor: the same 3x10 divisions the build
 // uses, plus the characters those cells will carry.
 static void Draw_previewLevel2(DrawScreen const * const scr,
@@ -269,19 +350,14 @@ static void Draw_previewLevel2(DrawScreen const * const scr,
             r.top = cell->top + (((int)row * h) / (int)DRAW_KEY_COLS);
             r.bottom = cell->top + ((((int)row + 1) * h) / (int)DRAW_KEY_COLS);
 
-            Draw_charCentred(scr, &r, s_keys[col][row],
-                             (uint8_t)DRAW_SUBTEXT_ALPHA);
+            Draw_glyphOver(scr, s_fontSmall, &r, Draw_level2Key(col, row),
+                           (uint8_t)DRAW_TEXT_R, (uint8_t)DRAW_TEXT_G,
+                           (uint8_t)DRAW_TEXT_B,
+                           (uint8_t)DRAW_TEXT_ALPHA_PREVIEW, 0, 0);
         }
     }
 }
 
-// A level-2 cell previews the third floor. Nine cells inside a 64x36 cell leave
-// no room for digits, so only the lattice is shown.
-static void Draw_previewLevel3(DrawScreen const * const scr,
-                               RECT const * const cell, uint32_t const px) {
-    Draw_strokeLattice(scr, cell, (uint8_t)DRAW_LEVEL3_GRID,
-                       (uint8_t)DRAW_LEVEL3_GRID, px);
-}
 
 // Fills a clipped rectangle one scanline at a time: a level-1 tile is a big
 // area and a per-pixel loop would be the only thing this thread ever did.
@@ -313,40 +389,6 @@ static void Draw_fillTile(uint32_t * const bits, int const stride,
 // Turns whatever GDI wrote inside the glyph box into premultiplied white, using
 // the luminance as the alpha. Nothing outside that box is touched, so the tile
 // underneath keeps its own translucency.
-static void Draw_alphaFromLuma(uint32_t * const bits, int const stride,
-                               int const scrW, int const scrH,
-                               RECT const * const r, uint8_t const cr,
-                               uint8_t const cg, uint8_t const cb,
-                               uint8_t const scale) {
-    int const left = Draw_clamp(r->left, 0, scrW);
-    int const right = Draw_clamp(r->right, 0, scrW);
-    int y;
-
-    for (y = Draw_clamp(r->top, 0, scrH); y < Draw_clamp(r->bottom, 0, scrH);
-         ++y) {
-        uint32_t * const row = bits + ((size_t)y * (size_t)stride);
-        int x;
-
-        for (x = left; x < right; ++x) {
-            uint32_t const px = row[x];
-            uint32_t const g = px & 0xFFU; // white text: any channel will do
-
-            if (g > (uint32_t)DRAW_TEXT_LUMA_MIN) {
-                uint32_t const a = (g * (uint32_t)scale) / 255U;
-
-                if (a > 0U) {
-                    // Text is drawn white so its luminance is the coverage; the
-                    // colour is applied here, already multiplied by alpha.
-                    uint32_t const r = ((uint32_t)cr * a) / 255U;
-                    uint32_t const gg = ((uint32_t)cg * a) / 255U;
-                    uint32_t const b = ((uint32_t)cb * a) / 255U;
-
-                    row[x] = r | (gg << 8) | (b << 16) | (a << 24);
-                }
-            }
-        }
-    }
-}
 
 static void Draw_present(DrawScreen const * const scr) {
     POINT dst;
@@ -370,32 +412,62 @@ static void Draw_present(DrawScreen const * const scr) {
 }
 
 static void Draw_paintScreen(DrawScreen const * const scr) {
-    uint8_t const alpha = (s_state == DRAW_PHASE_LEVEL1) ? DRAW_TILE_ALPHA_L1
-                                                         : DRAW_TILE_ALPHA_L2;
-    uint32_t const px = Draw_pixel(DRAW_TILE_RGB, alpha);
-    uint32_t const gridPx = Draw_pixel(DRAW_GRID_RGB, DRAW_GRID_ALPHA);
-    uint32_t const subPx = Draw_pixel(DRAW_GRID_RGB, DRAW_SUBGRID_ALPHA);
-    HGDIOBJ oldFont = NULL;
+    uint8_t alpha;
+    uint8_t textAlpha;
+    HFONT font;
+    uint32_t pxA;
+    uint32_t pxB;
+    uint32_t const gridPx = Draw_pixel((uint8_t)DRAW_GRID_R,
+                                       (uint8_t)DRAW_GRID_G,
+                                       (uint8_t)DRAW_GRID_B,
+                                       (uint8_t)DRAW_GRID_ALPHA);
+    uint32_t const subPx = Draw_pixel((uint8_t)DRAW_GRID_R,
+                                      (uint8_t)DRAW_GRID_G,
+                                      (uint8_t)DRAW_GRID_B,
+                                      (uint8_t)DRAW_SUBGRID_ALPHA);
     size_t i;
 
     (void)memset(scr->bits, 0,
                  (size_t)scr->w * (size_t)scr->h * sizeof(uint32_t));
 
-    if (s_state != DRAW_PHASE_HIDDEN) {
-        (void)SetBkMode(scr->memDc, TRANSPARENT);
-        (void)SetTextColor(scr->memDc, RGB(255, 255, 255));
-
-        oldFont = SelectObject(scr->memDc, s_fontSmall);
+    // Every floor is skinned and lettered at its own alpha; nothing is opaque,
+    // the screen underneath always reads through.
+    switch (s_state) {
+        case DRAW_PHASE_LEVEL1: {
+            alpha = (uint8_t)DRAW_TILE_ALPHA_L1;
+            textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L1;
+            font = s_fontLarge;
+            break;
+        }
+        case DRAW_PHASE_LEVEL2: {
+            alpha = (uint8_t)DRAW_TILE_ALPHA_L2;
+            textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L2;
+            font = s_fontSmall;
+            break;
+        }
+        case DRAW_PHASE_LEVEL3: {
+            alpha = (uint8_t)DRAW_TILE_ALPHA_L3;
+            textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L3;
+            font = s_fontTiny;
+            break;
+        }
+        default: {
+            alpha = (uint8_t)DRAW_TILE_ALPHA_L1;
+            textAlpha = (uint8_t)DRAW_TEXT_ALPHA_L1;
+            font = s_fontSmall;
+            break;
+        }
     }
+
+    pxA = Draw_pixel((uint8_t)DRAW_TILE_A_R, (uint8_t)DRAW_TILE_A_G,
+                     (uint8_t)DRAW_TILE_A_B, alpha);
+    pxB = Draw_pixel((uint8_t)DRAW_TILE_B_R, (uint8_t)DRAW_TILE_B_G,
+                     (uint8_t)DRAW_TILE_B_B, alpha);
 
     for (i = 0U; (s_state != DRAW_PHASE_HIDDEN) && (i < s_nHints); ++i) {
         DrawHint const * const hint = &s_hints[i];
+        int const rim = (s_state == DRAW_PHASE_LEVEL1) ? 2 : 1;
         RECT r;
-        SIZE sz;
-        int len;
-        int tx;
-        int ty;
-        RECT tr;
 
         r.left = hint->x - scr->x;
         r.top = hint->y - scr->y;
@@ -407,14 +479,13 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
             continue; // not on this screen
         }
 
-        Draw_fillTile(scr->bits, scr->w, scr->w, scr->h, &r, px);
+        Draw_fillTile(scr->bits, scr->w, scr->w, scr->h, &r,
+                      ((i & 1U) != 0U) ? pxB : pxA);
 
         if (s_state == DRAW_PHASE_LEVEL1) {
-            // Every cell previews the next floor: lattice and characters, both
-            // faint, so the two floors stay distinguishable at a glance.
+            // The second floor goes underneath: the big glyph covers only its own
+            // strokes, so the lattice and the small keys stay readable around it.
             Draw_previewLevel2(scr, &r, subPx);
-        } else if (s_state == DRAW_PHASE_LEVEL2) {
-            Draw_previewLevel3(scr, &r, subPx);
         }
 
         Draw_strokeRect(scr->bits, scr->w, scr->w, scr->h, &r,
@@ -422,55 +493,23 @@ static void Draw_paintScreen(DrawScreen const * const scr) {
                                                        : DRAW_GRID_W_L2,
                         gridPx);
 
-        if (s_state == DRAW_PHASE_LEVEL1) {
-            (void)SelectObject(scr->memDc, s_fontLarge);
-        } else if (s_state == DRAW_PHASE_LEVEL3) {
-            (void)SelectObject(scr->memDc, s_fontTiny);
-        }
-
-        len = (int)strlen(hint->label);
-        (void)GetTextExtentPoint32A(scr->memDc, hint->label, len, &sz);
-
-        tx = r.left + (((r.right - r.left) - (int)sz.cx) / 2);
-        ty = r.top + (((r.bottom - r.top) - (int)sz.cy) / 2);
-
-        // A one pixel dark rim in all four diagonal directions: the hint text
-        // has to stay readable over whatever wallpaper happens to be there.
         {
-            int const dx[4] = { -1, 1, -1, 1 };
-            int const dy[4] = { -1, -1, 1, 1 };
+            int const dx[4] = { -rim, rim, -rim, rim };
+            int const dy[4] = { -rim, -rim, rim, rim };
+            uint8_t const shadowAlpha =
+                (s_state == DRAW_PHASE_LEVEL1) ? (uint8_t)DRAW_TEXT_SHADOW_A_L1
+                                               : (uint8_t)DRAW_TEXT_SHADOW_A;
             int k;
 
             for (k = 0; k < 4; ++k) {
-                (void)TextOutA(scr->memDc, tx + dx[k], ty + dy[k],
-                               hint->label, len);
+                Draw_glyphOver(scr, font, &r, hint->label[0], 0U, 0U, 0U,
+                               shadowAlpha, dx[k], dy[k]);
             }
-
-            tr.left = tx - 1;
-            tr.top = ty - 1;
-            tr.right = tx + (int)sz.cx + 1;
-            tr.bottom = ty + (int)sz.cy + 1;
-            Draw_alphaFromLuma(scr->bits, scr->w, scr->w, scr->h, &tr,
-                               0U, 0U, 0U, (uint8_t)DRAW_TEXT_SHADOW_A);
         }
 
-        (void)TextOutA(scr->memDc, tx, ty, hint->label, len);
-
-        tr.left = tx;
-        tr.top = ty;
-        tr.right = tx + (int)sz.cx;
-        tr.bottom = ty + (int)sz.cy;
-        Draw_alphaFromLuma(scr->bits, scr->w, scr->w, scr->h, &tr,
-                           (uint8_t)DRAW_TEXT_R, (uint8_t)DRAW_TEXT_G,
-                           (uint8_t)DRAW_TEXT_B, 255U);
-
-        if (s_state == DRAW_PHASE_LEVEL1) {
-            (void)SelectObject(scr->memDc, s_fontSmall);
-        }
-    }
-
-    if (oldFont != NULL) {
-        (void)SelectObject(scr->memDc, oldFont);
+        Draw_glyphOver(scr, font, &r, hint->label[0], (uint8_t)DRAW_TEXT_R,
+                       (uint8_t)DRAW_TEXT_G, (uint8_t)DRAW_TEXT_B, textAlpha,
+                       0, 0);
     }
 
     Draw_present(scr);
@@ -549,6 +588,34 @@ static BOOL CALLBACK Draw_addScreen(HMONITOR mon, HDC hdc, LPRECT rect,
     }
 
     scr->oldBmp = SelectObject(scr->memDc, scr->bmp);
+
+    scr->scratchDc = CreateCompatibleDC(scr->dc);
+    DBC_ASSERT(126, scr->scratchDc != NULL);
+
+    {
+        BITMAPINFO bmi;
+        void * bits = NULL;
+
+        (void)memset(&bmi, 0, sizeof bmi);
+        bmi.bmiHeader.biSize = (DWORD)sizeof bmi.bmiHeader;
+        bmi.bmiHeader.biWidth = scr->w;
+        bmi.bmiHeader.biHeight = -scr->h;
+        bmi.bmiHeader.biPlanes = 1U;
+        bmi.bmiHeader.biBitCount = 32U;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        scr->scratchBmp = CreateDIBSection(scr->scratchDc, &bmi, DIB_RGB_COLORS,
+                                           &bits, NULL, 0U);
+        DBC_ASSERT(138, scr->scratchBmp != NULL);
+        DBC_ASSERT(139, bits != NULL);
+        scr->scratchBits = (uint32_t *)bits;
+    }
+
+    scr->scratchOldBmp = SelectObject(scr->scratchDc, scr->scratchBmp);
+
+    // White on black: the luminance of the scratch is the glyph coverage.
+    (void)SetBkMode(scr->scratchDc, TRANSPARENT);
+    (void)SetTextColor(scr->scratchDc, RGB(255, 255, 255));
 
     ++s_nScreens;
     return TRUE;
@@ -634,7 +701,7 @@ static void Draw_buildLevel2(int const x, int const y,
             int const x0 = x + (((int)col * w) / (int)DRAW_KEY_ROWS);
             int const x1 = x + ((((int)col + 1) * w) / (int)DRAW_KEY_ROWS);
 
-            Draw_addHint(x0, y0, x1 - x0, y1 - y0, s_keys[col][row]);
+            Draw_addHint(x0, y0, x1 - x0, y1 - y0, Draw_level2Key(col, row));
         }
     }
 }
@@ -843,11 +910,28 @@ bool Draw_start(void) {
 
     InitializeCriticalSection(&s_lock);
 
-    s_fontLarge = CreateFontA(-56, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                              DEFAULT_CHARSET, OUT_TT_PRECIS,
-                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                              DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
-    DBC_ASSERT(195, s_fontLarge != NULL);
+    {
+        // The level-1 glyph should own its cell: take the height the cell allows,
+        // then clamp by the width, because a wide screen is not the only shape a
+        // monitor comes in.
+        int const cellW = GetSystemMetrics(SM_CXVIRTUALSCREEN)
+                          / (int)DRAW_KEY_COLS;
+        int const cellH = GetSystemMetrics(SM_CYVIRTUALSCREEN)
+                          / (int)DRAW_KEY_ROWS;
+        int em = (cellH * 7) / 10;
+        int const widthLimit = (cellW * 10) / 6;
+
+        if (em > widthLimit) {
+            em = widthLimit;
+        }
+        DBC_ASSERT(198, em > 0);
+
+        s_fontLarge = CreateFontA(-em, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE,
+                                  FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                                  DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+        DBC_ASSERT(195, s_fontLarge != NULL);
+    }
     s_fontSmall = CreateFontA(-20, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                               DEFAULT_CHARSET, OUT_TT_PRECIS,
                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
