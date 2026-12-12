@@ -77,8 +77,9 @@ void CB_Mouse_tick(CB_Mouse * const me);
 // The first step of a motion episode (called on entering the moving state).
 void CB_Mouse_kick(CB_Mouse * const me);
 
-// Raw button actions. Pairing is the clicker state machine's job.
-void CB_Mouse_click(CB_Mouse * const me, CB_MouseButton button);
-void CB_Mouse_button(CB_Mouse * const me, CB_MouseButton button, bool pressed);
+// Raw button actions. They touch no model -- pairing belongs to the clicker
+// state machine, and the injection itself is stateless.
+void CB_Mouse_click(CB_MouseButton button);
+void CB_Mouse_button(CB_MouseButton button, bool pressed);
 
 #endif // CB_MOUSE_H_

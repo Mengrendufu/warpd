@@ -215,16 +215,12 @@ void CB_Mouse_kick(CB_Mouse * const me) {
 }
 
 //............................................................................
-void CB_Mouse_click(CB_Mouse * const me, CB_MouseButton const button) {
-    (void)me;
-
+void CB_Mouse_click(CB_MouseButton const button) {
     BSP_mouseButton(CB_Mouse_buttonOf(button), true);
     BSP_mouseButton(CB_Mouse_buttonOf(button), false);
 }
 
 //............................................................................
-void CB_Mouse_button(CB_Mouse * const me, CB_MouseButton const button,
-                     bool const pressed) {
-    (void)me;
+void CB_Mouse_button(CB_MouseButton const button, bool const pressed) {
     BSP_mouseButton(CB_Mouse_buttonOf(button), pressed);
 }
