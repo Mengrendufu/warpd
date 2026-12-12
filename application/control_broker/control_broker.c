@@ -1,5 +1,4 @@
 //============================================================================
-#include <stdio.h>
 #include <string.h>
 
 #include "sst.h"
@@ -399,11 +398,9 @@ static SM_StatePtr ControlBroker_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT {
 // inactive
 static void ControlBroker_inactive_entry_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("ENTRY::ControlBroker_inactive\n");
 }
 static void ControlBroker_inactive_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("EXIT::ControlBroker_inactive\n");
 }
 static SM_RetState ControlBroker_inactive_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
@@ -430,7 +427,6 @@ static void ControlBroker_active_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker_reset(&ao->clicker); // guarantees no button is left held
     CB_Cursor_idle(&ao->cursor);    // guarantees the tick is not running
 
-    printf("ENTRY::ControlBroker_active\n");
 }
 static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
@@ -438,7 +434,6 @@ static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker_reset(&ao->clicker);
     CB_Cursor_idle(&ao->cursor);
     (void)SST_TimeEvt_disarm(&ao->mouseTimeEvt);
-    printf("EXIT::ControlBroker_active\n");
 }
 static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
@@ -620,13 +615,11 @@ static void ControlBroker_active_hint_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Cursor_idle(&ao->cursor);
 
     (void)Draw_hintEnter();
-    printf("ENTRY::ControlBroker_hint\n");
 }
 static void ControlBroker_active_hint_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
 
     (void)Draw_hintLeave();
-    printf("EXIT::ControlBroker_hint\n");
 }
 static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
@@ -663,7 +656,6 @@ static SM_RetState ControlBroker_active_hint_(SM_Hsm * const me, SST_Evt const *
 static void ControlBroker_clickBack_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
-    printf("ENTRY::mouseClickBack\n");
     CB_Mouse_click(CB_MOUSE_BTN_BACK, ck->mods);
 }
 static SM_RetState ControlBroker_clickBack_(SM_Hsm * const me,
@@ -692,7 +684,6 @@ static SM_RetState ControlBroker_clickBack_(SM_Hsm * const me,
 static void ControlBroker_clickForward_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
-    printf("ENTRY::mouseClickForward\n");
     CB_Mouse_click(CB_MOUSE_BTN_FORWARD, ck->mods);
 }
 static SM_RetState ControlBroker_clickForward_(SM_Hsm * const me,
@@ -733,7 +724,6 @@ static void ControlBroker_cursorMoving_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Mouse_kick(&cur->mouse);
     (void)SST_TimeEvt_arm(&ao->mouseTimeEvt, CONTROLBROKER_TICK_TICKS,
                           CONTROLBROKER_TICK_TICKS);
-    printf("ENTRY::mouseCursorMoving\n");
 }
 
 static void ControlBroker_cursorMoving_exit_(SM_Hsm * const me) SM_HSM_RETT {
@@ -749,7 +739,6 @@ static void ControlBroker_cursorMoving_exit_(SM_Hsm * const me) SM_HSM_RETT {
     // nobody is holding.
     CB_Mouse_reset(&cur->mouse);
 
-    printf("EXIT::mouseCursorMoving\n");
 }
 
 static SM_RetState ControlBroker_cursorIdle_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
@@ -881,7 +870,6 @@ static SM_RetState ControlBroker_clickerIdle_(SM_Hsm * const me,
 static void ControlBroker_clickerLeftHeld_entry_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
 
-    printf("ENTRY::mouseClickerLeftHeld\n");
     CB_Mouse_button(CB_MOUSE_BTN_LEFT, true);
 }
 
@@ -889,7 +877,6 @@ static void ControlBroker_clickerLeftHeld_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
 
     CB_Mouse_button(CB_MOUSE_BTN_LEFT, false);
-    printf("EXIT::mouseClickerLeftHeld\n");
 }
 
 static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
@@ -931,7 +918,6 @@ static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
 static void ControlBroker_clickSemicolon_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
-    printf("ENTRY::mouseClickSemicolon\n");
     CB_Mouse_click(CB_MOUSE_BTN_LEFT, ck->mods);
 }
 
@@ -962,7 +948,6 @@ static SM_RetState ControlBroker_clickSemicolon_(SM_Hsm * const me, SST_Evt cons
 static void ControlBroker_clickQuote_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
-    printf("ENTRY::mouseClickQuote\n");
     CB_Mouse_click(CB_MOUSE_BTN_RIGHT, ck->mods);
 }
 
@@ -993,7 +978,6 @@ static SM_RetState ControlBroker_clickQuote_(SM_Hsm * const me,
 static void ControlBroker_clickPeriod_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
-    printf("ENTRY::mouseClickPeriod\n");
     CB_Mouse_click(CB_MOUSE_BTN_LEFT, ck->mods);
     KeysPump_requestQuit();
 }

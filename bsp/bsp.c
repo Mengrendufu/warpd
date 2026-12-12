@@ -1,6 +1,5 @@
 
 //============================================================================
-#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -19,10 +18,49 @@ DBC_MODULE_NAME("bsp") // for DBC assertions in this module
 
 //============================================================================
 #if !defined(DBC_DISABLE) || !defined(SM_DBC_DISABLE)
+// Appends one line to %TEMP%\warpd_fault.log. There is no console to print a
+// violation to, and the process is about to die, so the file is the only place
+// the reason can survive.
+static void BSP_faultLog_(char const * const text) {
+    wchar_t path[MAX_PATH];
+    HANDLE file;
+    DWORD written = 0U;
+
+    if (GetTempPathW(MAX_PATH, path) == 0U) {
+        return;
+    }
+    (void)lstrcatW(path, L"warpd_fault.log");
+
+    file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL,
+                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        (void)WriteFile(file, text, (DWORD)lstrlenA(text), &written, NULL);
+        (void)CloseHandle(file);
+    }
+}
+
 SST_NORETURN void BSP_fault_(char const * const module, int const label) {
-    (void)fprintf(stderr, "contract violated: %s:%d\n", module, label);
-    (void)fflush(stderr);
-    (void)abort();
+    SYSTEMTIME now;
+    char text[160];
+
+    // No console: the timestamped line in %TEMP%\warpd_fault.log is the only
+    // place the reason can survive the process, so it goes there and to the
+    // debugger.
+    GetLocalTime(&now);
+    (void)wsprintfA(text,
+                    "%04d-%02d-%02d %02d:%02d:%02d warpd contract violated: "
+                    "%s:%d\r\n",
+                    (int)now.wYear, (int)now.wMonth, (int)now.wDay,
+                    (int)now.wHour, (int)now.wMinute, (int)now.wSecond, module,
+                    label);
+
+    BSP_faultLog_(text);
+    (void)OutputDebugStringA(text);
+
+    // abort() raises a dialog nobody is there to close, which leaves the process
+    // behind; the log has the reason, so end it outright.
+    (void)TerminateProcess(GetCurrentProcess(), 3U);
+    (void)abort(); // unreachable: keeps the no-return contract explicit
 }
 #endif // !defined(DBC_DISABLE) || !defined(SM_DBC_DISABLE)
 
@@ -49,12 +87,12 @@ void BSP_init(void) {
 }
 
 void BSP_ledOn(void) {
-    // (void)printf("blinky: LED on\n");
+
     // (void)fflush(stdout);
 }
 
 void BSP_ledOff(void) {
-    // (void)printf("blinky: LED off\n");
+
     // (void)fflush(stdout);
 }
 

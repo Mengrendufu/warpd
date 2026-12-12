@@ -91,6 +91,14 @@ target_include_directories(warpd PRIVATE
 	${WARPD_ROOT}/application/draw
 )
 target_link_libraries(warpd PRIVATE sst_config port_headers bsp sm_sst sm_hsm)
+
+# Started from a hotkey, so it must not flash a console window. Windows wants
+# WinMain from a GUI binary, but the entry point is main(): keep the console CRT
+# startup and only switch the subsystem.
+set_target_properties(warpd PROPERTIES WIN32_EXECUTABLE TRUE)
+if (MINGW)
+	target_link_options(warpd PRIVATE -Wl,-e,mainCRTStartup)
+endif ()
 target_sources(warpd PRIVATE
 	$<TARGET_OBJECTS:sm_hsm>
 	$<TARGET_OBJECTS:sm_sst>

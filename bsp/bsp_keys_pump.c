@@ -1,5 +1,4 @@
 //============================================================================
-#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -129,7 +128,7 @@ static void KeysPump_postKeysUp2ControlBroker(KeysPump * const me,
 
 // static void KeysPump_traceKeysBuf(uint8_t * const keyBuf) {
 //     for (uint8_t i = 0; i < BSP_KEYS_MAX_CACHE_KEYS; ++i) {
-//         printf("Idx [%d] == keyCode [%d]\n", i, keyBuf[i]);
+
 //     }
 // }
 
@@ -274,8 +273,6 @@ static void KeysPump_dispatch(KeysPump * const me, KeysPump_KeyEvt const * const
     //     "KEYS_NOT_MODIFIER_ALT_UP_SIG"
     // };
     //
-    // (void)printf("keyevt %s code=%u\n",
-    //              KeysPump_sigName_[e->sig], (unsigned int)e->code);
 
     SM_Hsm_dispatch_(&me->hsm_, e);
 }
@@ -401,12 +398,10 @@ static SM_StatePtr KeysPump_TOP_initial_(SM_Hsm * const me) SM_HSM_RETT {
 static void KeysPump_spy_entry_(SM_Hsm * const me) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
     ao->isOnSpy = true;
-    printf("ENTRY::spy\n");
 }
 static void KeysPump_spy_exit_(SM_Hsm * const me) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
     (void)ao;
-    printf("EXIT::spy\n");
 }
 static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
@@ -443,11 +438,9 @@ static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * cons
 // spy_preCatch
 static void KeysPump_spy_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("ENTRY::spy_preCatch\n");
 }
 static void KeysPump_spy_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("EXIT::spy_preCatch\n");
 }
 static SM_RetState KeysPump_spy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
@@ -473,11 +466,9 @@ static SM_RetState KeysPump_spy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt con
 // spy_preProxy
 static void KeysPump_spy_preProxy_entry_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("ENTRY::spy_preProxy\n");
 }
 static void KeysPump_spy_preProxy_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("EXIT::spy_preProxy\n");
 }
 static SM_RetState KeysPump_spy_preProxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
@@ -508,12 +499,10 @@ static void KeysPump_proxy_entry_(SM_Hsm * const me) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
     ao->isOnSpy = false;
     ao->vtbl.tellControlBrokerCmd(1U);
-    printf("ENTRY::proxy\n");
 }
 static void KeysPump_proxy_exit_(SM_Hsm * const me) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
     ao->vtbl.tellControlBrokerCmd(0U);
-    printf("EXIT::proxy\n");
 }
 static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
@@ -562,11 +551,9 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
 // proxy_preCatch
 static void KeysPump_proxy_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("ENTRY::proxy_preCatch\n");
 }
 static void KeysPump_proxy_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("EXIT::proxy_preCatch\n");
 }
 static SM_RetState KeysPump_proxy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
@@ -597,11 +584,9 @@ static SM_RetState KeysPump_proxy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt c
 // proxy_preQuit
 static void KeysPump_proxy_preQuit_entry_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("ENTRY::proxy_preQuit\n");
 }
 static void KeysPump_proxy_preQuit_exit_(SM_Hsm * const me) SM_HSM_RETT {
     (void)me;
-    printf("EXIT::proxy_preQuit\n");
 }
 static SM_RetState KeysPump_proxy_preQuit_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
     KeysPump * const ao = container_of(me, KeysPump, hsm_);
