@@ -66,6 +66,7 @@ typedef struct {
     SM_Hsm hsm_;
     uint8_t mods;
     uint8_t uOwner;
+    uint8_t iHeld; // i is down while leftHeld, so its repeat cannot toggle
 } CB_Clicker;
 
 //============================================================================
@@ -245,6 +246,7 @@ static void CB_Cursor_idle(CB_Cursor * const me) {
 
 static void CB_Clicker_reset(CB_Clicker * const me) {
     me->uOwner = (uint8_t)CB_U_UP;
+    me->iHeld = 0U;
     ControlBroker_dispatchSig(&me->hsm_, CONTROLBROKER_CLICKER_RESET_SIG);
 }
 
@@ -320,15 +322,16 @@ static bool CB_Clicker_ownsU(CB_Clicker * const me, uint8_t const mods,
 }
 
 // Mount to BSP_KeysPump .....................................................
+// A lone ctrl press is the toggle trigger in both directions.
 static bool ControlBroker_isEnterActive(uint8_t * const keysBuff) {
-    if (keysBuff[0] == BSP_KEY_LCONTROL && keysBuff[1] == BSP_KEY_SPACE) {
+    if (keysBuff[0] == BSP_KEY_LCONTROL && keysBuff[1] == BSP_KEY_NONE) {
         return true;
     }
     return false;
 }
 
 static bool ControlBroker_isQuitActive(uint8_t * const keysBuff) {
-    if (keysBuff[0] == BSP_KEY_LCONTROL && keysBuff[1] == BSP_KEY_Q) {
+    if (keysBuff[0] == BSP_KEY_LCONTROL && keysBuff[1] == BSP_KEY_NONE) {
         return true;
     }
     return false;
@@ -464,6 +467,7 @@ static void ControlBroker_active_entry_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker_reset(&ao->clicker); // guarantees no button is left held
     CB_Cursor_idle(&ao->cursor);    // guarantees the tick is not running
 
+    (void)Draw_proxyOn();
 }
 static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT {
     ControlBroker * const ao = container_of(me, ControlBroker, hsm_);
@@ -471,6 +475,8 @@ static void ControlBroker_active_exit_(SM_Hsm * const me) SM_HSM_RETT {
     CB_Clicker_reset(&ao->clicker);
     CB_Cursor_idle(&ao->cursor);
     (void)SST_TimeEvt_disarm(&ao->mouseTimeEvt);
+
+    (void)Draw_proxyOff();
 }
 static SM_RetState ControlBroker_active_(SM_Hsm * const me, SST_Evt const * const e) SM_HSM_RETT {
     (void)me;
@@ -569,7 +575,7 @@ static CB_MouseDecoded ControlBroker_decode(
             break;
         }
 
-        // The drag pair is plain: i presses the button and o releases it, no
+        // The drag pair is plain: i toggles the button hold, o releases it, no
         // matter which modifiers are held. u releases too unless ctrl turns it
         // into scroll (see its own case above).
         case BSP_KEY_I:
@@ -929,20 +935,22 @@ static SM_RetState ControlBroker_clickerIdle_(SM_Hsm * const me,
 }
 
 static void ControlBroker_clickerLeftHeld_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
+    ck->iHeld = 1U;
     CB_Mouse_button(CB_MOUSE_BTN_LEFT, true);
 }
 
 static void ControlBroker_clickerLeftHeld_exit_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
+    ck->iHeld = 0U;
     CB_Mouse_button(CB_MOUSE_BTN_LEFT, false);
 }
 
 static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
                                                   SST_Evt const * const e) SM_HSM_RETT {
-    (void)me;
+    CB_Clicker * const ck = container_of(me, CB_Clicker, hsm_);
 
     switch (e->sig) {
         case CONTROLBROKER_CLICKER_RESET_SIG: {
@@ -952,6 +960,9 @@ static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
             CB_MouseEvt const * const ev = SST_EVT_DOWNCAST(CB_MouseEvt, e);
 
             if (ev->b == 0U) {
+                if (ev->a == (uint8_t)BSP_KEY_I) {
+                    ck->iHeld = 0U;
+                }
                 return _SM_HANDLED();
             } else {
                 switch (ev->a) {
@@ -960,6 +971,14 @@ static SM_RetState ControlBroker_clickerLeftHeld_(SM_Hsm * const me,
                     // click-and-quit runs.
                     case BSP_KEY_PERIOD: {
                         return _SM_TRAN(&ControlBroker_clickPeriodState);
+                    }
+                    // i toggles the hold, but its auto-repeat must not look
+                    // like a second press: only a fresh press releases.
+                    case BSP_KEY_I: {
+                        if (ck->iHeld == 0U) {
+                            return _SM_TRAN(&ControlBroker_clickerIdleState);
+                        }
+                        return _SM_HANDLED();
                     }
                     // o is the modifier-proof release; plain u releases as
                     // well, while ctrl+u stays on the scroll side.

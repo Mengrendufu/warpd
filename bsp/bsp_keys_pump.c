@@ -42,18 +42,6 @@ SM_HsmState SM_HSM_ROM KeysPump_spy = {
     (SM_StateHandler)&KeysPump_spy_         // handler
 };
 
-// spy_preCatch
-static void KeysPump_spy_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT;
-static void KeysPump_spy_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT;
-static SM_RetState KeysPump_spy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
-SM_HsmState SM_HSM_ROM KeysPump_spy_preCatch = {
-    (SM_StatePtr)&KeysPump_spy,              // super
-    (SM_InitHandler)NULL,    // init_
-    (SM_ActionHandler)&KeysPump_spy_preCatch_entry_, // entry_
-    (SM_ActionHandler)&KeysPump_spy_preCatch_exit_,  // exit_
-    (SM_StateHandler)&KeysPump_spy_preCatch_         // handler
-};
-
 // spy_preProxy
 static void KeysPump_spy_preProxy_entry_(SM_Hsm * const me) SM_HSM_RETT;
 static void KeysPump_spy_preProxy_exit_(SM_Hsm * const me) SM_HSM_RETT;
@@ -76,18 +64,6 @@ SM_HsmState SM_HSM_ROM KeysPump_proxy = {
     (SM_ActionHandler)&KeysPump_proxy_entry_, // entry_
     (SM_ActionHandler)&KeysPump_proxy_exit_, // exit_
     (SM_StateHandler)&KeysPump_proxy_         // handler
-};
-
-// proxy_preCatch
-static void KeysPump_proxy_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT;
-static void KeysPump_proxy_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT;
-static SM_RetState KeysPump_proxy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT;
-SM_HsmState SM_HSM_ROM KeysPump_proxy_preCatch = {
-    (SM_StatePtr)&KeysPump_proxy,              // super
-    (SM_InitHandler)NULL,    // init_
-    (SM_ActionHandler)&KeysPump_proxy_preCatch_entry_, // entry_
-    (SM_ActionHandler)&KeysPump_proxy_preCatch_exit_,  // exit_
-    (SM_StateHandler)&KeysPump_proxy_preCatch_         // handler
 };
 
 // proxy_preQuit
@@ -418,36 +394,9 @@ static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * cons
 
             if ( // lctrl NONE...
                 e->code == BSP_KEY_LCONTROL &&
-                ao->keysCache.curCursor == 1
+                ao->keysCache.curCursor == 1 &&
+                (*ao->vtbl.isEnterProxy)(ao->keysCache.keysBuff)
             ) {
-                return _SM_TRAN(&KeysPump_spy_preCatch);
-            } else {
-                return _SM_HANDLED();
-            }
-        }
-        case KEYS_KEY_UP_SIG: {
-            KeysPump_KeysCache_tryRelease(&ao->keysCache, e->code);
-            return _SM_HANDLED();
-        }
-        default: {
-            return _SM_SUPER();
-        }
-    }
-}
-
-// spy_preCatch
-static void KeysPump_spy_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
-}
-static void KeysPump_spy_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
-}
-static SM_RetState KeysPump_spy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
-    KeysPump * const ao = container_of(me, KeysPump, hsm_);
-    switch (e->sig) {
-        case KEYS_KEY_DOWN_SIG: {
-            KeysPump_KeysCache_append(&ao->keysCache, e->code);
-            if ((*ao->vtbl.isEnterProxy)(ao->keysCache.keysBuff)) {
                 return _SM_TRAN(&KeysPump_spy_preProxy);
             } else {
                 return _SM_HANDLED();
@@ -455,7 +404,7 @@ static SM_RetState KeysPump_spy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt con
         }
         case KEYS_KEY_UP_SIG: {
             KeysPump_KeysCache_tryRelease(&ao->keysCache, e->code);
-            return _SM_TRAN(&KeysPump_spy);
+            return _SM_HANDLED();
         }
         default: {
             return _SM_SUPER();
@@ -522,9 +471,10 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
 
             if ( // lctrl NONE...
                 e->code == BSP_KEY_LCONTROL &&
-                ao->keysCache.curCursor == 1
+                ao->keysCache.curCursor == 1 &&
+                (*ao->vtbl.isQuitProxy)(ao->keysCache.keysBuff)
             ) {
-                return _SM_TRAN(&KeysPump_proxy_preCatch);
+                return _SM_TRAN(&KeysPump_proxy_preQuit);
             } else {
                 return _SM_HANDLED();
             }
@@ -541,39 +491,6 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
                 return _SM_TRAN(&KeysPump_spy);
             }
             return _SM_TRAN(&KeysPump_proxy_preQuit);
-        }
-        default: {
-            return _SM_SUPER();
-        }
-    }
-}
-
-// proxy_preCatch
-static void KeysPump_proxy_preCatch_entry_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
-}
-static void KeysPump_proxy_preCatch_exit_(SM_Hsm * const me) SM_HSM_RETT {
-    (void)me;
-}
-static SM_RetState KeysPump_proxy_preCatch_(SM_Hsm * const me, KeysPump_KeyEvt const * const e) SM_HSM_RETT {
-    KeysPump * const ao = container_of(me, KeysPump, hsm_);
-    switch (e->sig) {
-        case KEYS_KEY_DOWN_SIG: {
-            (void)KeysPump_KeysCache_append(&ao->keysCache, e->code);
-
-            KeysPump_postKeysDown2ControlBroker(ao, e->code,
-                                                &ao->keysCache);
-
-            if ((*ao->vtbl.isQuitProxy)(ao->keysCache.keysBuff)) {
-                return _SM_TRAN(&KeysPump_proxy_preQuit);
-            } else {
-                return _SM_HANDLED();
-            }
-        }
-        case KEYS_KEY_UP_SIG: {
-            KeysPump_KeysCache_tryRelease(&ao->keysCache, e->code);
-            KeysPump_postKeysUp2ControlBroker(ao, e->code, &ao->keysCache);
-            return _SM_TRAN(&KeysPump_proxy);
         }
         default: {
             return _SM_SUPER();

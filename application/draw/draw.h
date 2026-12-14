@@ -28,4 +28,8 @@ bool Draw_hintEnter(void);
 bool Draw_hintKey(uint8_t keyCode, uint8_t pressed);
 bool Draw_hintLeave(void);
 
+// Proxy indicator, shown in the primary screen's bottom-left corner.
+bool Draw_proxyOn(void);
+bool Draw_proxyOff(void);
+
 #endif // DRAW_H_
