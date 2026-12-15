@@ -20,9 +20,8 @@ DBC_MODULE_NAME("draw")
 // The glyphs are drawn white and then tinted during the premultiply pass, so
 // the coverage comes from the luminance and the colour is decided here.
 #define DRAW_TEXT_LUMA_MIN 40U     // glyph pixels are this much brighter
-// Priority is expressed by alpha alone: the floor you act on is bright, the
-// floor it previews is faint. The outline carries the shape across both light
-// and dark desktops, while the palette flips ink and outline polarity.
+// Priority is expressed by alpha alone: the floor you act on is bright. The
+// outline carries the shape across both light and dark desktops.
 #define DRAW_TEXT_RIM_L1 2         // big letters take a two-pixel rim
 #define DRAW_TEXT_RIM 1
 
@@ -64,7 +63,6 @@ typedef struct {
     uint8_t textB;
     uint8_t textAlphaL1;
     uint8_t textAlphaL2;
-    uint8_t previewTextAlpha;
     uint8_t haloR;
     uint8_t haloG;
     uint8_t haloB;
@@ -73,8 +71,6 @@ typedef struct {
     uint8_t outerHaloG;
     uint8_t outerHaloB;
     uint8_t outerHaloAlpha;
-    uint8_t previewHaloAlpha;
-    uint8_t previewOuterHaloAlpha;
     uint8_t statusAlpha;
     uint8_t statusHaloAlpha;
     uint8_t statusOuterHaloAlpha;
@@ -86,10 +82,6 @@ typedef struct {
     uint8_t gridDarkG;
     uint8_t gridDarkB;
     uint8_t gridDarkA;
-    uint8_t subgridR;
-    uint8_t subgridG;
-    uint8_t subgridB;
-    uint8_t subgridA;
 } DrawPalette;
 
 typedef struct {
@@ -113,7 +105,6 @@ static DrawPalette const s_palette = {
     .textB = 96U,
     .textAlphaL1 = 210U,
     .textAlphaL2 = 230U,
-    .previewTextAlpha = 40U,
     .haloR = 8U,
     .haloG = 10U,
     .haloB = 16U,
@@ -122,8 +113,6 @@ static DrawPalette const s_palette = {
     .outerHaloG = 255U,
     .outerHaloB = 255U,
     .outerHaloAlpha = 200U,
-    .previewHaloAlpha = 40U,
-    .previewOuterHaloAlpha = 40U,
     .statusAlpha = 130U,
     .statusHaloAlpha = 110U,
     .statusOuterHaloAlpha = 85U,
@@ -134,11 +123,7 @@ static DrawPalette const s_palette = {
     .gridDarkR = 6U,
     .gridDarkG = 10U,
     .gridDarkB = 18U,
-    .gridDarkA = 210U,
-    .subgridR = 140U,
-    .subgridG = 150U,
-    .subgridB = 170U,
-    .subgridA = 45U
+    .gridDarkA = 210U
 };
 
 static DrawPalette const * const s_pal = &s_palette;
@@ -587,72 +572,6 @@ static void Draw_statusOver(DrawScreen const * const scr) {
                   s_pal->statusAlpha, &stroke);
 }
 
-static void Draw_strokeLattice(DrawScreen const * const scr,
-                               RECT const * const cell, uint8_t const cols,
-                               uint8_t const rows, uint32_t const px) {
-    int const w = cell->right - cell->left;
-    int const h = cell->bottom - cell->top;
-    int k;
-
-    for (k = 1; k < (int)cols; ++k) {
-        int const x = cell->left + ((w * k) / (int)cols);
-        int y;
-
-        for (y = cell->top; y < cell->bottom; ++y) {
-            Draw_span(scr->bits, scr->w, scr->w, scr->h, y, x, x + 1, px);
-        }
-    }
-    for (k = 1; k < (int)rows; ++k) {
-        int const y = cell->top + ((h * k) / (int)rows);
-
-        Draw_span(scr->bits, scr->w, scr->w, scr->h, y, cell->left, cell->right,
-                  px);
-    }
-}
-
-// A level-1 cell previews the second floor: the same 13x2 divisions the build
-// uses, plus the letters those cells will carry.
-static void Draw_previewLevel2(DrawScreen const * const scr,
-                               RECT const * const cell, uint32_t const px) {
-    int const w = cell->right - cell->left;
-    int const h = cell->bottom - cell->top;
-    uint8_t const nKeys = (uint8_t)(sizeof(s_level2Keys) - 1U);
-    uint8_t const nRows = (uint8_t)DRAW_LEVEL2_ROWS;
-    uint8_t const nCols = (uint8_t)((nKeys + nRows - 1U) / nRows);
-    DrawStroke const stroke = {
-        DRAW_TEXT_RIM,
-        s_pal->previewHaloAlpha,
-        DRAW_TEXT_RIM + 1,
-        s_pal->previewOuterHaloAlpha
-    };
-    uint8_t row;
-    uint8_t col;
-
-    Draw_strokeLattice(scr, cell, nCols, nRows, px);
-
-    for (row = 0U; row < nRows; ++row) {
-        for (col = 0U; col < nCols; ++col) {
-            uint16_t const idx = (uint16_t)((uint16_t)row * nCols + col);
-            RECT r;
-            char label[2];
-
-            if (idx >= nKeys) {
-                continue;
-            }
-            r.left = cell->left + (((int)col * w) / (int)nCols);
-            r.right = cell->left + ((((int)col + 1) * w) / (int)nCols);
-            r.top = cell->top + (((int)row * h) / (int)nRows);
-            r.bottom = cell->top + ((((int)row + 1) * h) / (int)nRows);
-            label[0] = s_level2Keys[idx];
-            label[1] = '\0';
-
-            Draw_labelOver(scr, s_fontTiny, &r, label, s_pal->textR,
-                           s_pal->textG, s_pal->textB,
-                           s_pal->previewTextAlpha, &stroke);
-        }
-    }
-}
-
 // Fills a clipped rectangle one scanline at a time: a level-1 tile is a big
 // area and a per-pixel loop would be the only thing this thread ever did.
 static void Draw_fillTile(uint32_t * const bits, int const stride,
@@ -718,8 +637,6 @@ static void Draw_paintContent(DrawScreen const * const scr) {
                                             s_pal->gridLightA);
     uint32_t const gridDarkPx = Draw_pixel(s_pal->gridDarkR, s_pal->gridDarkG,
                                            s_pal->gridDarkB, s_pal->gridDarkA);
-    uint32_t const subPx = Draw_pixel(s_pal->subgridR, s_pal->subgridG,
-                                      s_pal->subgridB, s_pal->subgridA);
     size_t i;
 
     (void)memset(scr->bits, 0,
@@ -781,13 +698,6 @@ static void Draw_paintContent(DrawScreen const * const scr) {
         }
 
         Draw_fillTile(scr->bits, scr->w, scr->w, scr->h, &r, tilePx);
-
-        if (s_state == DRAW_PHASE_LEVEL1) {
-            // The second floor goes underneath: the level-1 label covers only
-            // its own strokes, so the lattice and the small letters stay
-            // readable around it, at a lower alpha.
-            Draw_previewLevel2(scr, &r, subPx);
-        }
 
         Draw_strokeRect(scr->bits, scr->w, scr->w, scr->h, &r,
                         (s_state == DRAW_PHASE_LEVEL1) ? DRAW_GRID_W_L1
