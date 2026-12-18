@@ -324,14 +324,14 @@ static bool CB_Clicker_ownsU(CB_Clicker * const me, uint8_t const mods,
 // Mount to BSP_KeysPump .....................................................
 // A lone alt press is the toggle trigger in both directions.
 static bool ControlBroker_isEnterActive(uint8_t * const keysBuff) {
-    if (keysBuff[0] == BSP_KEY_LALT && keysBuff[1] == BSP_KEY_NONE) {
+    if (keysBuff[0] == BSP_KEY_RALT && keysBuff[1] == BSP_KEY_NONE) {
         return true;
     }
     return false;
 }
 
 static bool ControlBroker_isQuitActive(uint8_t * const keysBuff) {
-    if (keysBuff[0] == BSP_KEY_LALT && keysBuff[1] == BSP_KEY_NONE) {
+    if (keysBuff[0] == BSP_KEY_RALT && keysBuff[1] == BSP_KEY_NONE) {
         return true;
     }
     return false;

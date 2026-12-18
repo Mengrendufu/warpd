@@ -385,7 +385,7 @@ static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * cons
         case KEYS_KEY_DOWN_SIG: {
             // avoid ghost release residue
             if (
-                e->code == BSP_KEY_LALT && ao->keysCache.curCursor != 0
+                e->code == BSP_KEY_RALT && ao->keysCache.curCursor != 0
             ) {
                 KeysPump_pruneStale(&ao->keysCache);
             }
@@ -393,7 +393,7 @@ static SM_RetState KeysPump_spy_(SM_Hsm * const me, KeysPump_KeyEvt const * cons
             KeysPump_KeysCache_append(&ao->keysCache, e->code);
 
             if ( // lalt NONE...
-                e->code == BSP_KEY_LALT &&
+                e->code == BSP_KEY_RALT &&
                 ao->keysCache.curCursor == 1 &&
                 (*ao->vtbl.isEnterProxy)(ao->keysCache.keysBuff)
             ) {
@@ -459,7 +459,7 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
         case KEYS_KEY_DOWN_SIG: {
             // avoid ghost release residue
             if (
-                e->code == BSP_KEY_LALT && ao->keysCache.curCursor != 0
+                e->code == BSP_KEY_RALT && ao->keysCache.curCursor != 0
             ) {
                 KeysPump_pruneStale(&ao->keysCache);
             }
@@ -470,7 +470,7 @@ static SM_RetState KeysPump_proxy_(SM_Hsm * const me, KeysPump_KeyEvt const * co
                                                 &ao->keysCache);
 
             if ( // lalt NONE...
-                e->code == BSP_KEY_LALT &&
+                e->code == BSP_KEY_RALT &&
                 ao->keysCache.curCursor == 1 &&
                 (*ao->vtbl.isQuitProxy)(ao->keysCache.keysBuff)
             ) {
